@@ -863,6 +863,21 @@
         opacity: 1;
         transform: translateY(0);
       }
+
+      .toast.error {
+        border-color: var(--danger);
+        color: var(--danger);
+      }
+
+      .icon-btn.busy {
+        color: var(--fg);
+        cursor: wait;
+        opacity: 0.85;
+      }
+
+      .icon-btn.busy svg {
+        animation: spin 760ms linear infinite;
+      }
     </style>
   </head>
   <body>
@@ -947,6 +962,7 @@
           handoffSubmitting: false,
           lastHandoffAgentByHost: {},
           editingNoteId: null,
+          resumingKey: null,
           menu: null, // { cardKey, x, y }
           multiTurnOnly: false,
           expandedAgentGroups: new Set(),
@@ -977,14 +993,15 @@
             .replace(/'/g, '&#39;')
         }
 
-        function showToast(msg) {
+        function showToast(msg, tone) {
           if (!msg) return
           els.toast.textContent = msg
+          els.toast.classList.toggle('error', tone === 'error')
           els.toast.classList.add('visible')
           clearTimeout(toastTimer)
           toastTimer = setTimeout(() => {
             els.toast.classList.remove('visible')
-          }, 2800)
+          }, tone === 'error' ? 5600 : 3000)
         }
 
         function formatRelativeTime(ts) {
@@ -1039,6 +1056,7 @@
 
         const ICONS = {
           play: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>',
+          spinner: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.22-8.56"/></svg>',
           handoff: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v6"/><path d="M9 10h6"/></svg>',
           chevron: '<svg class="chevron-svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
           more: '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>',
@@ -1111,6 +1129,8 @@
           const a = String(agent || '').toLowerCase()
           let cmd = a + ' --resume ' + sessionId
           if (a === 'codex') cmd = 'codex resume ' + sessionId
+          else if (a === 'antigravity') cmd = 'agy --conversation ' + sessionId
+          else if (a === 'dsh') cmd = 'dsh-tui --backend=dsh --resume ' + sessionId
           else if (a === 'opencode' || a === 'opencode2') cmd = 'opencode --session ' + sessionId
           if (cwd) return 'cd "' + cwd + '" && ' + cmd
           return cmd
@@ -1413,6 +1433,7 @@
           const displayTitle = item.customTitle || item.title
           const isExpanded = state.expandedKey === cardKey
           const isHandoffOpen = state.handoffKey === cardKey
+          const isResuming = state.resumingKey === cardKey
 
           const running = Boolean(live || item.running)
           const liveState = live?.state || item.state
@@ -1495,10 +1516,18 @@
             '</span>' +
             '</button>' +
             '<div class="card-actions">' +
-            '<button class="icon-btn" type="button" data-resume-folder="' +
+            '<button class="icon-btn' +
+            (isResuming ? ' busy' : '') +
+            '" type="button" data-resume-folder="' +
             escapeHtml(cardKey) +
-            '" title="在文件夹中恢复" aria-label="在文件夹中恢复">' +
-            ICONS.play +
+            '" title="' +
+            (isResuming ? '正在恢复会话…' : '在文件夹中恢复') +
+            '" aria-label="' +
+            (isResuming ? '正在恢复会话' : '在文件夹中恢复') +
+            '"' +
+            (isResuming ? ' disabled aria-busy="true"' : '') +
+            '>' +
+            (isResuming ? ICONS.spinner : ICONS.play) +
             '</button>' +
             '<button class="icon-btn' +
             (isHandoffOpen ? ' active' : '') +
@@ -1893,17 +1922,32 @@
         }
 
         async function runResume(cardKey, mode) {
+          if (state.resumingKey) return
           const entry = cardIndex.get(cardKey)
           if (!entry) return
-          showToast(mode === 'current-folder' ? '正在当前工作区恢复…' : '正在恢复会话…')
+          const displayTitle = entry.item.customTitle || entry.item.title || '会话'
+          state.resumingKey = cardKey
+          renderList()
+          showToast(
+            mode === 'current-folder'
+              ? '正在当前工作区恢复「' + displayTitle + '」…'
+              : '正在恢复「' + displayTitle + '」…',
+          )
           try {
             const res = await window.orca.plugin.request('favorites.open', {
               session: entry.item,
               mode,
             })
-            showToast(res?.message || (res?.ok ? '已恢复会话' : '恢复失败'))
+            state.resumingKey = null
+            renderList()
+            showToast(
+              res?.message || (res?.ok ? '已恢复会话' : '恢复失败'),
+              res?.ok ? 'info' : 'error',
+            )
           } catch (err) {
-            showToast('恢复失败：' + (err?.message || '未知错误'))
+            state.resumingKey = null
+            renderList()
+            showToast('恢复失败：' + (err?.message || '未知错误'), 'error')
           }
         }
 

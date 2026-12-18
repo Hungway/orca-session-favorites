@@ -21,6 +21,7 @@ import {
   normalizeHostKeyFromWorkspaceHostId,
   parseStoredFavorites,
   resolveDesktopWorkspaceId,
+  resolveVerifiedResumableSessionId,
   SUPPORTED_RESUME_AGENTS,
   syncFavoritesWithLiveSessions,
   toggleFavoriteInList,
@@ -87,6 +88,7 @@ export default function activate(orca: OrcaWorkerApi) {
   let nativeIdToParent = new Map<string, SessionRecord>()
   let excludedSessionIds = new Set<string>()
   let excludedWorkspaceIds = new Set<string>()
+  let nonResumableSessionIds = new Set<string>()
   let activeHostKey = 'local'
   let activeWorkspaceId: string | null = null
   let activeWorkspaceName: string | null = null
@@ -288,9 +290,10 @@ export default function activate(orca: OrcaWorkerApi) {
             : Promise.resolve(null),
         ])
 
-        // Combine all structural Bot & automation exclusions across hosts
+        // Combine all structural Bot & automation exclusions and non-resumable IDs across hosts
         const nextExcludedSessions = new Set<string>()
         const nextExcludedWorkspaces = new Set<string>(baseExcludedWorkspaces)
+        const nextNonResumable = new Set<string>()
         for (const autoEx of perHostAutoExcl) {
           for (const sid of autoEx.sessionIds) nextExcludedSessions.add(sid)
           for (const wsId of autoEx.workspaceIds) nextExcludedWorkspaces.add(wsId)
@@ -298,9 +301,11 @@ export default function activate(orca: OrcaWorkerApi) {
         for (const storeRes of perHostStore) {
           for (const sid of storeRes.excludedSessionIds) nextExcludedSessions.add(sid)
           for (const wsId of storeRes.excludedWorkspaceIds) nextExcludedWorkspaces.add(wsId)
+          for (const nid of storeRes.nonResumableIds) nextNonResumable.add(nid)
         }
         excludedSessionIds = nextExcludedSessions
         excludedWorkspaceIds = nextExcludedWorkspaces
+        nonResumableSessionIds = nextNonResumable
 
         // Merge per-host nativeId -> parent complete session map (scoped by hostKey::id and raw id)
         const combinedNativeMap = new Map<string, SessionRecord>()
@@ -334,18 +339,48 @@ export default function activate(orca: OrcaWorkerApi) {
               excludedWorkspaceIds,
             }),
         )
-        // Enrich live sessions across ALL hosts with full turn/message counts & latest resumable nativeId
+
+        // Query Orca official `agents.list` per active terminal workspace to obtain real provider sessionIds for live terminals
+        const terminalToProviderId = new Map<string, string>()
+        if (orca.host.has('agents.list')) {
+          const liveWsIds = new Set<string>()
+          for (const s of allLive) {
+            if (s.workspaceId && s.terminalId) liveWsIds.add(s.workspaceId)
+          }
+          if (activeWorkspaceId) liveWsIds.add(activeWorkspaceId)
+          await Promise.all(
+            [...liveWsIds].map(async (workspaceId) => {
+              const listed = await orca.host.call('agents.list', { workspaceId }).catch(() => null)
+              for (const ag of listed?.agents ?? []) {
+                if (ag.terminalId && ag.sessionId) {
+                  terminalToProviderId.set(ag.terminalId, ag.sessionId)
+                }
+              }
+            }),
+          )
+        }
+
+        // Enrich live sessions across ALL hosts with real provider sessionId, turn/message counts & latest resumable nativeId
         liveSessions = deduplicateSessions(
           allLive.map((s) => {
+            const liveProviderId = s.terminalId ? terminalToProviderId.get(s.terminalId) ?? null : null
+            if (s.orcaSessionId && liveProviderId && s.orcaSessionId !== liveProviderId) {
+              nonResumableSessionIds.add(s.orcaSessionId)
+            }
             const parent =
+              (liveProviderId ? nativeIdToParent.get(`${s.hostKey}::${liveProviderId}`) : undefined) ??
               nativeIdToParent.get(`${s.hostKey}::${s.sessionId}`) ??
               (s.orcaSessionId
                 ? nativeIdToParent.get(`${s.hostKey}::${s.orcaSessionId}`)
                 : undefined)
-            if (!parent) return s
+            const bestResumable =
+              liveProviderId ?? parent?.resumableSessionId ?? s.resumableSessionId ?? null
+            if (!parent) {
+              return liveProviderId ? { ...s, resumableSessionId: bestResumable } : s
+            }
             return {
               ...s,
-              resumableSessionId: parent.resumableSessionId ?? s.resumableSessionId ?? null,
+              resumableSessionId: bestResumable,
               resumeCommand: parent.resumeCommand ?? s.resumeCommand ?? null,
               chainIds: parent.chainIds,
               messageCount: parent.messageCount ?? s.messageCount,
@@ -396,8 +431,13 @@ export default function activate(orca: OrcaWorkerApi) {
           excludedWorkspaceIds,
         )
 
-        // Keep favorite metadata (terminal handles, latest resumableSessionId, workspace names, counts) fresh
-        const synced = syncFavoritesWithLiveSessions(favorites, historySessions)
+        // Keep favorite metadata (terminal handles, verified resumableSessionId, workspace names, counts) fresh
+        const synced = syncFavoritesWithLiveSessions(
+          favorites,
+          historySessions,
+          nativeIdToParent,
+          nonResumableSessionIds,
+        )
         if (JSON.stringify(synced) !== JSON.stringify(favorites)) {
           favorites = synced
           await orca.storage.set(STORAGE_KEY, favorites as any).catch(() => {})
@@ -427,6 +467,7 @@ export default function activate(orca: OrcaWorkerApi) {
       hostLabel: string
       sessionId: string
       orcaSessionId?: string | null
+      resumableSessionId?: string | null
       terminalId?: string | null
       sourceKind: string
       agent: string
@@ -437,12 +478,17 @@ export default function activate(orca: OrcaWorkerApi) {
     },
     mode: 'auto' | 'folder' | 'current-folder' = 'auto',
   ): Promise<OpenSessionResult> {
-    // 1. Check live terminal handle first when opening normally (or in original folder)
+    const normalizedAgent = (target.agent || '').toLowerCase()
+
+    // 1. Focus an already-running terminal pane when opening normally (or in original folder)
     const liveMatch = liveSessions.find(
       (s) =>
         s.hostKey === target.hostKey &&
         (s.sessionId === target.sessionId ||
-          (target.orcaSessionId && s.orcaSessionId === target.orcaSessionId)),
+          (target.orcaSessionId && s.orcaSessionId === target.orcaSessionId) ||
+          (target.resumableSessionId &&
+            !nonResumableSessionIds.has(target.resumableSessionId) &&
+            s.resumableSessionId === target.resumableSessionId)),
     )
     const terminalId = liveMatch?.terminalId ?? target.terminalId ?? null
     if (mode !== 'current-folder' && terminalId && orca.host.has('terminal.focus')) {
@@ -456,11 +502,22 @@ export default function activate(orca: OrcaWorkerApi) {
           }
         }
       } catch {
-        // Terminal handle may be stale; fall through to workspace / resume
+        // Terminal handle may be stale; fall through to official agent.resume
       }
     }
 
-    // 2. Resolve target desktop workspace for this host
+    // 2. Resolve verified provider resumable session ID (fresh Orca store / agents.list first; never raw Orca/journal UUIDs)
+    const resolved = resolveVerifiedResumableSessionId({
+      target,
+      liveMatch,
+      historySessions,
+      nativeIdToParent,
+      nonResumableIds: nonResumableSessionIds,
+    })
+    const matchedRecord = resolved.matchedRecord
+    const resumeId = resolved.resumableSessionId
+
+    // 3. Resolve target desktop workspace on the same host
     let matchedWorkspace: WorkspaceSnapshot | null = null
     if (mode === 'current-folder' && activeWorkspaceId) {
       const currentWs = workspaces.find((w) => w.id === activeWorkspaceId) ?? null
@@ -472,79 +529,77 @@ export default function activate(orca: OrcaWorkerApi) {
       matchedWorkspace = resolveDesktopWorkspaceId(
         workspaces,
         target.hostKey,
-        liveMatch?.workspaceId ?? target.workspaceId,
-        liveMatch?.workspaceName ?? target.workspaceName,
-        target.cwd,
+        liveMatch?.workspaceId ?? matchedRecord?.workspaceId ?? target.workspaceId,
+        liveMatch?.workspaceName ?? matchedRecord?.workspaceName ?? target.workspaceName,
+        matchedRecord?.cwd ?? target.cwd,
       )
     }
-    // Fallback to any workspace on the same host if user explicitly asked to resume in folder
     if (!matchedWorkspace && (mode === 'folder' || mode === 'current-folder')) {
       matchedWorkspace =
         workspaces.find((w) => workspaceHostMatchesHostKey(w.hostId, target.hostKey)) ?? null
     }
-    const targetWorkspaceId = matchedWorkspace?.id ?? liveMatch?.workspaceId ?? target.workspaceId
+    const targetWorkspaceId =
+      matchedWorkspace?.id ?? liveMatch?.workspaceId ?? matchedRecord?.workspaceId ?? target.workspaceId
 
-    // 3. Resume historical (or explicitly requested) session via official agent.resume + terminal.focus
-    // Always use the LATEST resumable provider nativeId so multi-turn sessions resume at the latest turn, not a split fragment.
-    const parentRecord =
-      nativeIdToParent.get(`${target.hostKey}::${target.sessionId}`) ??
-      (target.orcaSessionId
-        ? nativeIdToParent.get(`${target.hostKey}::${target.orcaSessionId}`)
-        : undefined)
-    const resumeId =
-      (target as any).resumableSessionId ||
-      parentRecord?.resumableSessionId ||
-      target.sessionId
-
-    const shouldTryResume =
-      (target.sourceKind === 'history' || mode === 'current-folder' || !liveMatch) &&
-      Boolean(targetWorkspaceId) &&
-      SUPPORTED_RESUME_AGENTS.has(target.agent.toLowerCase()) &&
-      orca.host.has('agent.resume')
-
-    if (shouldTryResume && targetWorkspaceId) {
-      try {
-        const resumed = await orca.host.call('agent.resume', {
-          workspaceId: targetWorkspaceId,
-          agent: target.agent.toLowerCase() as any,
-          sessionId: resumeId,
-        })
-        if (resumed?.terminalId && orca.host.has('terminal.focus')) {
-          await orca.host.call('terminal.focus', { terminalId: resumed.terminalId }).catch(() => {})
-        }
-        return {
-          ok: true,
-          mode: 'session_resumed',
-          message: `已在「${target.hostLabel}${matchedWorkspace ? ` · ${matchedWorkspace.name}` : ''}」恢复完整会话`,
-        }
-      } catch (err: any) {
-        orca.log(`agent.resume failed for ${resumeId}: ${err?.message ?? err}`)
-        // Fall through to opening the workspace if possible
+    if (!targetWorkspaceId) {
+      return {
+        ok: false,
+        mode: 'failed',
+        message: `未找到「${target.hostLabel}」上对应的工作区，无法恢复会话（可使用「交接给智能体」）`,
       }
     }
 
-    // 4. Open the owning workspace (covers native Orca chat tabs on both the local and remote hosts)
-    if (targetWorkspaceId && orca.host.has('workspace.open')) {
-      try {
-        await orca.host.call('workspace.open', { workspaceId: targetWorkspaceId })
-        return {
-          ok: true,
-          mode: 'workspace_opened',
-          message: `已打开「${target.hostLabel}${matchedWorkspace ? ` · ${matchedWorkspace.name}` : ''}」，可在顶部标签栏点击该会话`,
-        }
-      } catch (err: any) {
+    if (!orca.host.has('agent.resume') || !SUPPORTED_RESUME_AGENTS.has(normalizedAgent)) {
+      return {
+        ok: false,
+        mode: 'failed',
+        message: `当前智能体（${target.agent}）暂不支持直接恢复，请使用「交接给智能体」`,
+      }
+    }
+
+    if (!resumeId) {
+      return {
+        ok: false,
+        mode: 'failed',
+        message: `「${target.title}」没有可恢复的底层会话 ID（可能是未发送消息的分支或历史文件已移除），请使用「交接给智能体」`,
+      }
+    }
+
+    // 4. Resume via Orca official `agent.resume` + focus the resumed terminal
+    try {
+      const resumed = await orca.host.call('agent.resume', {
+        workspaceId: targetWorkspaceId,
+        agent: normalizedAgent as any,
+        sessionId: resumeId,
+      })
+      if (resumed?.terminalId && orca.host.has('terminal.focus')) {
+        await orca.host.call('terminal.focus', { terminalId: resumed.terminalId }).catch(() => {})
+      }
+      setTimeout(() => void refreshAll('post-resume'), 1200)
+      return {
+        ok: true,
+        mode: 'session_resumed',
+        message: resumed?.started
+          ? `已在「${target.hostLabel}${matchedWorkspace ? ` · ${matchedWorkspace.name}` : ''}」恢复完整会话`
+          : `已切换到「${target.title}」正在运行的会话`,
+      }
+    } catch (err: any) {
+      const reason = err?.message ? String(err.message) : '未知错误'
+      orca.log(`agent.resume failed for ${normalizedAgent}/${resumeId}: ${reason}`)
+      const isStructuredChat = Boolean(matchedRecord?.orcaSessionId || target.orcaSessionId)
+      if (isStructuredChat && reason.includes('could not prepare this session to resume')) {
         return {
           ok: false,
           mode: 'failed',
-          message: `无法打开工作区：${err?.message ?? '请确认服务器在线'}`,
+          message:
+            'Orca 目前限制插件通过终端恢复「聊天模式」会话（原生历史可重开，或点击「交接给智能体」带入完整上下文继续）',
         }
       }
-    }
-
-    return {
-      ok: false,
-      mode: 'failed',
-      message: `未找到「${target.hostLabel}」上对应的工作区，可复制恢复命令或使用「交接给智能体」`,
+      return {
+        ok: false,
+        mode: 'failed',
+        message: `恢复失败（${target.agent}）：${reason}`,
+      }
     }
   }
 

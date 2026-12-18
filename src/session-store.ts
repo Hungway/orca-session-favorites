@@ -112,61 +112,75 @@ if os.path.exists(domain_db):
             if (loc.get("executionHostId") or "local") != "local":
                 continue
             ws_id = loc.get("workspaceId") or ""
-            is_bot_or_auto = (
+            is_bot = (
                 sid.startswith("bot-group-member-")
                 or bool(r.get("instructionsKey"))
                 or bool(r.get("botContextKeys"))
-                or bool(r.get("automationId"))
-                or bool(r.get("automationRunId"))
             )
-            if is_bot_or_auto and ws_id:
+            is_auto = bool(r.get("automationId")) or bool(r.get("automationRunId"))
+            if is_bot and ws_id:
                 excluded_workspaces.add(ws_id)
-            raw_domain_rows.append((sid, r, adopted, ws_id, is_bot_or_auto))
+            raw_domain_rows.append((sid, r, adopted, ws_id, is_bot or is_auto))
 
         for sid, r, adopted, ws_id, is_bot_or_auto in raw_domain_rows:
-            chain_ids = []
-            seen_c = set()
-            for link in (r.get("providerHandleChain") or []):
-                h = (link or {}).get("handle") or {}
-                for k in ("nativeId", "sessionId", "threadId"):
-                    v = h.get(k)
-                    if isinstance(v, str) and v.strip() and v.strip() not in seen_c:
-                        seen_c.add(v.strip())
-                        chain_ids.append(v.strip())
-            latest_native = (adopted.strip() if isinstance(adopted, str) and adopted.strip() else (chain_ids[-1] if chain_ids else None))
+            try:
+                chain_ids = []
+                seen_c = set()
+                for link in (r.get("providerHandleChain") or []):
+                    h = (link or {}).get("handle") or {}
+                    for k in ("nativeId", "sessionId", "threadId"):
+                        v = h.get(k)
+                        if isinstance(v, str) and v.strip() and v.strip() not in seen_c:
+                            seen_c.add(v.strip())
+                            chain_ids.append(v.strip())
+                latest_native = (adopted.strip() if isinstance(adopted, str) and adopted.strip() else (chain_ids[-1] if chain_ids else None))
 
-            if is_bot_or_auto or (ws_id and ws_id in excluded_workspaces):
-                excluded_session_ids.add(sid)
-                if latest_native:
-                    excluded_session_ids.add(latest_native)
+                if is_bot_or_auto or (ws_id and ws_id in excluded_workspaces):
+                    excluded_session_ids.add(sid)
+                    if latest_native:
+                        excluded_session_ids.add(latest_native)
+                    for cid in chain_ids:
+                        excluded_session_ids.add(cid)
+                    continue
+
+                raw_cname = r.get("conversationName")
+                cname = raw_cname.strip() if isinstance(raw_cname, str) else ""
+                raw_ptitle = r.get("providerConversationTitle")
+                if isinstance(raw_ptitle, dict):
+                    pt_val = raw_ptitle.get("title")
+                    ptitle = pt_val.strip() if isinstance(pt_val, str) else ""
+                elif isinstance(raw_ptitle, str):
+                    ptitle = raw_ptitle.strip()
+                else:
+                    ptitle = ""
+                best_title = cname if (cname and cname.lower() != "home") else (ptitle if (ptitle and ptitle.lower() != "home") else cname)
+                ut, mc = turn_stats.get(sid, (0, 0))
+                last_turn = r.get("lastTurn") or {}
+                snippet_raw = last_turn.get("reply") or last_turn.get("prompt") or ""
+                snippet = snippet_raw[:160] if isinstance(snippet_raw, str) else ""
+                forked_from = r.get("forkedFrom")
+                forked_from_sid = forked_from.get("sessionId") if isinstance(forked_from, dict) and isinstance(forked_from.get("sessionId"), str) else None
+                info = {
+                    "orcaSessionId": sid,
+                    "agent": (r.get("provider") or "agent").lower(),
+                    "title": best_title,
+                    "workspaceId": ws_id or None,
+                    "updatedAt": r.get("updatedAt") or r.get("createdAt") or 0,
+                    "resumableSessionId": latest_native,
+                    "turnCount": ut,
+                    "messageCount": mc,
+                    "snippet": snippet,
+                    "chainIds": chain_ids,
+                    "forkedFromSessionId": forked_from_sid,
+                }
+                parents[sid] = info
+                chain_map[sid] = sid
                 for cid in chain_ids:
-                    excluded_session_ids.add(cid)
+                    chain_map[cid] = sid
+                if latest_native:
+                    chain_map[latest_native] = sid
+            except Exception:
                 continue
-
-            cname = (r.get("conversationName") or "").strip()
-            ptitle = (r.get("providerConversationTitle") or "").strip()
-            best_title = cname if (cname and cname.lower() != "home") else (ptitle if (ptitle and ptitle.lower() != "home") else cname)
-            ut, mc = turn_stats.get(sid, (0, 0))
-            last_turn = r.get("lastTurn") or {}
-            snippet = (last_turn.get("reply") or last_turn.get("prompt") or "")[:160]
-            info = {
-                "orcaSessionId": sid,
-                "agent": (r.get("provider") or "agent").lower(),
-                "title": best_title,
-                "workspaceId": ws_id or None,
-                "updatedAt": r.get("updatedAt") or r.get("createdAt") or 0,
-                "resumableSessionId": latest_native,
-                "turnCount": ut,
-                "messageCount": mc,
-                "snippet": snippet,
-                "chainIds": chain_ids,
-            }
-            parents[sid] = info
-            chain_map[sid] = sid
-            for cid in chain_ids:
-                chain_map[cid] = sid
-            if latest_native:
-                chain_map[latest_native] = sid
         dcon.close()
     except Exception:
         pass
@@ -401,6 +415,7 @@ interface RawParentEntry {
   messageCount: number
   snippet: string
   chainIds: string[]
+  forkedFromSessionId?: string | null
 }
 
 interface RawSearchEntry {
@@ -427,6 +442,7 @@ export interface HostStoreLoadResult {
   nativeIdToParent: Map<string, SessionRecord>
   excludedSessionIds: Set<string>
   excludedWorkspaceIds: Set<string>
+  nonResumableIds: Set<string>
 }
 
 function parseTimestampMs(raw: string | number | null | undefined): number {
@@ -455,6 +471,7 @@ export async function loadCompleteSessionsFromHostStore(
       nativeIdToParent: new Map(),
       excludedSessionIds: emptyExcludedSessions,
       excludedWorkspaceIds: emptyExcludedWorkspaces,
+      nonResumableIds: new Set(),
     }
   }
 
@@ -467,6 +484,7 @@ export async function loadCompleteSessionsFromHostStore(
       nativeIdToParent: new Map(),
       excludedSessionIds: emptyExcludedSessions,
       excludedWorkspaceIds: emptyExcludedWorkspaces,
+      nonResumableIds: new Set(),
     }
   }
 
@@ -487,6 +505,7 @@ export async function loadCompleteSessionsFromHostStore(
       nativeIdToParent: new Map(),
       excludedSessionIds: emptyExcludedSessions,
       excludedWorkspaceIds: emptyExcludedWorkspaces,
+      nonResumableIds: new Set(),
     }
   }
   if (!payload?.ok) {
@@ -496,6 +515,7 @@ export async function loadCompleteSessionsFromHostStore(
       nativeIdToParent: new Map(),
       excludedSessionIds: emptyExcludedSessions,
       excludedWorkspaceIds: emptyExcludedWorkspaces,
+      nonResumableIds: new Set(),
     }
   }
 
@@ -532,15 +552,45 @@ export async function loadCompleteSessionsFromHostStore(
   const kept = new Map<string, SessionRecord>()
   const contentHashToKey = new Map<string, string>()
   const nativeIdToParent = new Map<string, SessionRecord>()
+  const nonResumableIds = new Set<string>()
+  const realProviderIds = new Set<string>()
+
+  // Track domain internal IDs that differ from provider resumable IDs as non-resumable
+  for (const p of parentsById.values()) {
+    if (p.resumableSessionId) {
+      realProviderIds.add(p.resumableSessionId)
+      if (p.orcaSessionId !== p.resumableSessionId) {
+        nonResumableIds.add(p.orcaSessionId)
+      }
+    } else {
+      nonResumableIds.add(p.orcaSessionId)
+    }
+    for (const cid of p.chainIds ?? []) {
+      realProviderIds.add(cid)
+    }
+  }
 
   // 1. Ingest all search-indexed sessions (Orca chats + standalone CLI sessions)
   for (const row of payload.searchRows ?? []) {
     if (!row?.sessionId) continue
     const journalRefIdx = (row.filePath || '').indexOf('#orca-journal:')
-    const journalSessionId =
-      journalRefIdx >= 0 ? row.filePath.slice(journalRefIdx + '#orca-journal:'.length) : null
+    const isJournalRow = journalRefIdx >= 0
+    const journalSessionId = isJournalRow
+      ? row.filePath.slice(journalRefIdx + '#orca-journal:'.length)
+      : null
 
-    const parentOrcaId = chainMap[row.sessionId] || (journalSessionId ? chainMap[journalSessionId] : null) || null
+    if (isJournalRow) {
+      if (!realProviderIds.has(row.sessionId)) nonResumableIds.add(row.sessionId)
+      if (journalSessionId && !realProviderIds.has(journalSessionId)) {
+        nonResumableIds.add(journalSessionId)
+      }
+    } else {
+      realProviderIds.add(row.sessionId)
+      nonResumableIds.delete(row.sessionId)
+    }
+
+    const parentOrcaId =
+      chainMap[row.sessionId] || (journalSessionId ? chainMap[journalSessionId] : null) || null
     const parent = parentOrcaId ? parentsById.get(parentOrcaId) ?? null : null
     const effectiveId = parent ? parent.orcaSessionId : row.sessionId
 
@@ -579,7 +629,9 @@ export async function loadCompleteSessionsFromHostStore(
       (msgCount > 0 ? Math.max(1, Math.ceil(msgCount / 2)) : 0)
 
     const updatedAt = Math.max(parseTimestampMs(row.updatedAt), parent?.updatedAt || 0)
-    const resumableId = parent?.resumableSessionId || row.sessionId
+    // Never treat synthetic `#orca-journal:` rows as resumable CLI session IDs
+    const rowResumableId = isJournalRow ? null : row.sessionId
+    const resumableId = parent?.resumableSessionId || rowResumableId
 
     let groupKey = buildFavoriteId(host.key, agent, effectiveId)
     if (row.contentHash && row.contentHashCount >= 2) {
@@ -600,7 +652,7 @@ export async function loadCompleteSessionsFromHostStore(
       sessionId: effectiveId,
       orcaSessionId: parent ? parent.orcaSessionId : null,
       resumableSessionId: resumableId,
-      resumeCommand: row.resumeCommand || null,
+      resumeCommand: !isJournalRow && row.resumeCommand ? row.resumeCommand : null,
       chainIds: parent?.chainIds,
       terminalId: null,
       sourceKind: 'history',
@@ -631,13 +683,16 @@ export async function loadCompleteSessionsFromHostStore(
         (!prev.orcaSessionId && Boolean(candidate.orcaSessionId))
       const primary = preferCandidate ? candidate : prev
       const secondary = preferCandidate ? prev : candidate
+      const mergedResumableId =
+        primary.resumableSessionId && secondary.resumableSessionId
+          ? primary.updatedAt >= secondary.updatedAt
+            ? primary.resumableSessionId
+            : secondary.resumableSessionId
+          : primary.resumableSessionId ?? secondary.resumableSessionId ?? null
       kept.set(groupKey, {
         ...primary,
         orcaSessionId: primary.orcaSessionId ?? secondary.orcaSessionId,
-        resumableSessionId:
-          primary.updatedAt >= secondary.updatedAt
-            ? primary.resumableSessionId ?? secondary.resumableSessionId
-            : secondary.resumableSessionId ?? primary.resumableSessionId,
+        resumableSessionId: mergedResumableId,
         resumeCommand: primary.resumeCommand || secondary.resumeCommand || null,
         workspaceId: primary.workspaceId ?? secondary.workspaceId,
         workspaceName: primary.workspaceName ?? secondary.workspaceName,
@@ -724,7 +779,14 @@ export async function loadCompleteSessionsFromHostStore(
   }
 
   const sessions = [...kept.values()].sort((a, b) => b.updatedAt - a.updatedAt)
-  return { ok: true, sessions, nativeIdToParent, excludedSessionIds, excludedWorkspaceIds }
+  return {
+    ok: true,
+    sessions,
+    nativeIdToParent,
+    excludedSessionIds,
+    excludedWorkspaceIds,
+    nonResumableIds,
+  }
 }
 
 export async function readFullTranscriptFromHostStore(

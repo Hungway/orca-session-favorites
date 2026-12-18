@@ -456,30 +456,194 @@ export function updateFavoriteInList(
   return sortFavorites(next)
 }
 
+function findUniqueTitleMatchInWorkspace(
+  candidates: SessionRecord[],
+  target: {
+    hostKey: string
+    agent: string
+    title?: string | null
+    workspaceId?: string | null
+    workspaceName?: string | null
+  },
+): SessionRecord | null {
+  const normTitle = normalizeTitleForMatch(target.title)
+  if (!normTitle) return null
+  const targetAgent = (target.agent || '').toLowerCase()
+  const exactMatches: SessionRecord[] = []
+  for (const cand of candidates) {
+    if (cand.hostKey !== target.hostKey) continue
+    if (cand.agent.toLowerCase() !== targetAgent) continue
+    const sameWs =
+      (cand.workspaceId && target.workspaceId && cand.workspaceId === target.workspaceId) ||
+      (cand.workspaceName &&
+        target.workspaceName &&
+        cand.workspaceName.toLowerCase() === target.workspaceName.toLowerCase())
+    if (!sameWs) continue
+    if (normalizeTitleForMatch(cand.title) === normTitle) {
+      exactMatches.push(cand)
+    }
+  }
+  return exactMatches.length === 1 ? exactMatches[0] : null
+}
+
+function isUsableResumableId(
+  id: string | null | undefined,
+  opts: {
+    orcaSessionId?: string | null
+    sourceKind?: string
+    nonResumableIds?: ReadonlySet<string>
+  },
+): id is string {
+  const cleaned = typeof id === 'string' ? id.trim() : ''
+  if (!cleaned) return false
+  if (opts.nonResumableIds?.has(cleaned)) return false
+  // An Orca internal session UUID is never a provider CLI resume ID unless it was proven to be a standalone CLI session
+  if (opts.orcaSessionId && cleaned === opts.orcaSessionId) return false
+  return true
+}
+
+/**
+ * Resolves a verified provider session ID suitable for Orca's official `agent.resume`.
+ * Prefers fresh Orca session store / `agents.list` mappings over stale saved favorite fields,
+ * and refuses to pass Orca internal UUIDs or `#orca-journal:` snapshot IDs to agent CLIs.
+ */
+export function resolveVerifiedResumableSessionId(params: {
+  target: {
+    hostKey: string
+    agent: string
+    sessionId: string
+    orcaSessionId?: string | null
+    resumableSessionId?: string | null
+    sourceKind: string
+    title?: string | null
+    workspaceId?: string | null
+    workspaceName?: string | null
+  }
+  liveMatch?: SessionRecord | null
+  historySessions: SessionRecord[]
+  nativeIdToParent?: Map<string, SessionRecord>
+  nonResumableIds?: ReadonlySet<string>
+}): {
+  resumableSessionId: string | null
+  matchedRecord: SessionRecord | null
+} {
+  const { target, liveMatch, historySessions, nativeIdToParent, nonResumableIds } = params
+  const agent = (target.agent || '').toLowerCase()
+  const favKey = buildFavoriteId(target.hostKey, agent, target.sessionId)
+
+  let matched: SessionRecord | null = null
+  if (nativeIdToParent) {
+    matched =
+      nativeIdToParent.get(`${target.hostKey}::${target.sessionId}`) ??
+      (target.orcaSessionId
+        ? nativeIdToParent.get(`${target.hostKey}::${target.orcaSessionId}`)
+        : undefined) ??
+      (target.resumableSessionId && !nonResumableIds?.has(target.resumableSessionId)
+        ? nativeIdToParent.get(`${target.hostKey}::${target.resumableSessionId}`)
+        : undefined) ??
+      (target.hostKey === 'local'
+        ? nativeIdToParent.get(target.sessionId) ??
+          (target.orcaSessionId ? nativeIdToParent.get(target.orcaSessionId) : undefined)
+        : undefined) ??
+      null
+    if (matched && matched.hostKey !== target.hostKey) matched = null
+    // Upgrade store record to the live-overlaid record in historySessions when available so `running` / `terminalId` stay current
+    if (matched) {
+      const overlaid = historySessions.find((s) => s.favoriteId === matched!.favoriteId)
+      if (overlaid) matched = overlaid
+    }
+  }
+
+  if (!matched) {
+    matched =
+      historySessions.find(
+        (s) =>
+          s.hostKey === target.hostKey &&
+          s.agent.toLowerCase() === agent &&
+          (s.favoriteId === favKey ||
+            (target.orcaSessionId && s.orcaSessionId === target.orcaSessionId) ||
+            (target.resumableSessionId &&
+              !nonResumableIds?.has(target.resumableSessionId) &&
+              s.resumableSessionId === target.resumableSessionId) ||
+            Boolean(s.chainIds?.includes(target.sessionId))),
+      ) ?? null
+  }
+
+  // Fallback for closed live-terminal favorites whose ephemeral Orca terminal UUID is absent from domain records:
+  // only merge when the normalized title is an exact unique match in the same workspace and server.
+  if (!matched) {
+    const resumableCandidates = historySessions.filter(
+      (s) =>
+        Boolean(s.resumableSessionId) &&
+        !nonResumableIds?.has(s.resumableSessionId as string),
+    )
+    matched =
+      findUniqueTitleMatchInWorkspace(resumableCandidates, target) ??
+      findUniqueTitleMatchInWorkspace(historySessions, target)
+  }
+
+  const effectiveOrcaId = matched?.orcaSessionId ?? target.orcaSessionId ?? null
+  const checkOpts = {
+    orcaSessionId: effectiveOrcaId,
+    sourceKind: target.sourceKind,
+    nonResumableIds,
+  }
+
+  if (liveMatch && isUsableResumableId(liveMatch.resumableSessionId, checkOpts)) {
+    return { resumableSessionId: liveMatch.resumableSessionId, matchedRecord: matched ?? liveMatch }
+  }
+  if (matched && isUsableResumableId(matched.resumableSessionId, checkOpts)) {
+    return { resumableSessionId: matched.resumableSessionId, matchedRecord: matched }
+  }
+  if (isUsableResumableId(target.resumableSessionId, checkOpts)) {
+    return { resumableSessionId: target.resumableSessionId, matchedRecord: matched }
+  }
+  // Standalone CLI history records without an Orca domain parent use the provider session ID directly
+  if (
+    target.sourceKind === 'history' &&
+    !effectiveOrcaId &&
+    isUsableResumableId(target.sessionId, checkOpts)
+  ) {
+    return { resumableSessionId: target.sessionId, matchedRecord: matched }
+  }
+
+  return { resumableSessionId: null, matchedRecord: matched }
+}
+
 export function syncFavoritesWithLiveSessions(
   favorites: FavoriteItem[],
   liveSessions: SessionRecord[],
+  nativeIdToParent?: Map<string, SessionRecord>,
+  nonResumableIds?: ReadonlySet<string>,
 ): FavoriteItem[] {
-  if (favorites.length === 0 || liveSessions.length === 0) return favorites
-  const byId = new Map(liveSessions.map((s) => [s.favoriteId, s]))
-  const byOrcaId = new Map<string, SessionRecord>()
-  for (const s of liveSessions) {
-    if (s.orcaSessionId) byOrcaId.set(`${s.hostKey}::${s.orcaSessionId}`, s)
-  }
+  if (favorites.length === 0) return favorites
 
   return favorites.map((fav) => {
-    const live =
-      byId.get(fav.id) ??
-      (fav.orcaSessionId ? byOrcaId.get(`${fav.hostKey}::${fav.orcaSessionId}`) : undefined)
-    if (!live) return fav
+    const resolved = resolveVerifiedResumableSessionId({
+      target: fav,
+      historySessions: liveSessions,
+      nativeIdToParent,
+      nonResumableIds,
+    })
+    const live = resolved.matchedRecord
+    if (!live) {
+      // Even without a fresh match, clear a saved resumableSessionId known to be non-resumable (e.g., #orca-journal)
+      if (fav.resumableSessionId && nonResumableIds?.has(fav.resumableSessionId)) {
+        return { ...fav, resumableSessionId: null }
+      }
+      return fav
+    }
     return {
       ...fav,
       hostLabel: live.hostLabel || fav.hostLabel,
-      resumableSessionId: live.resumableSessionId ?? fav.resumableSessionId ?? null,
+      orcaSessionId: live.orcaSessionId ?? fav.orcaSessionId,
+      resumableSessionId: resolved.resumableSessionId,
       resumeCommand: live.resumeCommand ?? fav.resumeCommand ?? null,
-      terminalId: live.terminalId ?? fav.terminalId,
+      terminalId: live.running ? live.terminalId ?? fav.terminalId : null,
       workspaceId: live.workspaceId ?? fav.workspaceId,
       workspaceName: live.workspaceName ?? fav.workspaceName,
+      cwd: live.cwd ?? fav.cwd,
+      branch: live.branch ?? fav.branch,
       updatedAt: Math.max(fav.updatedAt, live.updatedAt),
       title: live.title || fav.title,
       snippet: live.snippet ?? fav.snippet,
@@ -820,7 +984,7 @@ export function buildResumeCommand(
       cmd = `codex resume ${id}`
       break
     case 'dsh':
-      cmd = `dsh --resume ${id}`
+      cmd = `dsh-tui --backend=dsh --resume ${id}`
       break
     case 'gemini':
       cmd = `gemini --resume ${id}`
@@ -829,7 +993,7 @@ export function buildResumeCommand(
       cmd = `codebuddy --resume ${id}`
       break
     case 'antigravity':
-      cmd = `antigravity --resume ${id}`
+      cmd = `agy --conversation ${id}`
       break
     case 'opencode':
     case 'opencode2':

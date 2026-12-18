@@ -20,6 +20,7 @@ import {
   normalizeHosts,
   parseStoredFavorites,
   resolveDesktopWorkspaceId,
+  resolveVerifiedResumableSessionId,
   syncFavoritesWithLiveSessions,
   toggleFavoriteInList,
   updateFavoriteInList,
@@ -266,7 +267,8 @@ describe('workspace & terminal matching', () => {
 describe('resume command, cli worktree selector & handoff prompt', () => {
   it('builds per-agent resume commands with shell-safe cwd', () => {
     assert.equal(buildResumeCommand('codex', 'abc-123'), 'codex resume abc-123')
-    assert.equal(buildResumeCommand('dsh', 'abc-123'), 'dsh --resume abc-123')
+    assert.equal(buildResumeCommand('dsh', 'abc-123'), 'dsh-tui --backend=dsh --resume abc-123')
+    assert.equal(buildResumeCommand('antigravity', 'abc-123'), 'agy --conversation abc-123')
     assert.equal(
       buildResumeCommand('claude', 'abc-123', '/Users/dev/my project'),
       "cd '/Users/dev/my project' && claude --resume abc-123",
@@ -617,5 +619,134 @@ describe('resume command, cli worktree selector & handoff prompt', () => {
       new Map(),
     )
     assert.equal(mergedAmbiguous.length, 3)
+  })
+
+  it('prefers fresh provider resumable IDs and rejects Orca internal or journal-only IDs', () => {
+    const freshParent = makeSession({
+      sessionId: 'orca-parent-1',
+      orcaSessionId: 'orca-parent-1',
+      resumableSessionId: 'provider-real-99',
+      chainIds: ['provider-old-1', 'provider-real-99'],
+      agent: 'antigravity',
+      title: '多轮架构讨论',
+      workspaceId: 'folder:ws-1',
+      workspaceName: 'workspace-a',
+      messageCount: 120,
+      turnCount: 60,
+      running: false,
+      sourceKind: 'history',
+      updatedAt: 9000,
+    })
+    const nativeMap = new Map<string, SessionRecord>([
+      ['local::orca-parent-1', freshParent],
+      ['local::provider-real-99', freshParent],
+    ])
+    const nonResumable = new Set<string>(['orca-parent-1', 'journal-fork-only-77'])
+
+    // Saved favorite polluted with stale journal-only fork ID must heal to fresh provider-real-99
+    const resolved = resolveVerifiedResumableSessionId({
+      target: {
+        hostKey: 'local',
+        agent: 'antigravity',
+        sessionId: 'orca-parent-1',
+        orcaSessionId: 'orca-parent-1',
+        resumableSessionId: 'journal-fork-only-77',
+        sourceKind: 'live-chat',
+        title: '多轮架构讨论',
+        workspaceId: 'folder:ws-1',
+        workspaceName: 'workspace-a',
+      },
+      historySessions: [freshParent],
+      nativeIdToParent: nativeMap,
+      nonResumableIds: nonResumable,
+    })
+    assert.equal(resolved.resumableSessionId, 'provider-real-99')
+
+    // Unstarted fork / Orca internal UUID without a real provider ID must resolve to null (never pass Orca UUID to agent.resume)
+    const unresumable = resolveVerifiedResumableSessionId({
+      target: {
+        hostKey: 'local',
+        agent: 'antigravity',
+        sessionId: 'journal-fork-only-77',
+        orcaSessionId: 'journal-fork-only-77',
+        resumableSessionId: 'journal-fork-only-77',
+        sourceKind: 'history',
+        title: '未开始分支',
+        workspaceId: 'folder:ws-1',
+        workspaceName: 'workspace-a',
+      },
+      historySessions: [],
+      nativeIdToParent: new Map(),
+      nonResumableIds: nonResumable,
+    })
+    assert.equal(unresumable.resumableSessionId, null)
+  })
+
+  it('heals closed live-terminal favorites via unique exact title match and refuses ambiguous matches', () => {
+    const dshHistory = makeSession({
+      sessionId: 'orca-dsh-parent',
+      orcaSessionId: 'orca-dsh-parent',
+      resumableSessionId: 'dsh-provider-42',
+      agent: 'dsh',
+      title: '协议调试记录',
+      workspaceId: 'folder:ws-1',
+      workspaceName: 'workspace-a',
+      messageCount: 24,
+      turnCount: 12,
+      running: false,
+      sourceKind: 'history',
+      updatedAt: 5000,
+    })
+    const closedTerminalFav = toggleFavoriteInList(
+      [],
+      makeSession({
+        sessionId: 'ephemeral-term-uuid-1',
+        orcaSessionId: 'ephemeral-term-uuid-1',
+        resumableSessionId: null,
+        terminalId: 'term_stale_1',
+        agent: 'dsh',
+        title: '协议调试记录',
+        workspaceId: 'folder:ws-1',
+        workspaceName: 'workspace-a',
+        sourceKind: 'live-terminal',
+        running: true,
+        updatedAt: 4000,
+      }),
+      4000,
+    ).favorites
+    const annotated = updateFavoriteInList(closedTerminalFav, closedTerminalFav[0].id, {
+      pinned: true,
+      note: '重要备忘',
+    })
+
+    const synced = syncFavoritesWithLiveSessions(
+      annotated,
+      [dshHistory],
+      new Map(),
+      new Set(['orca-dsh-parent']),
+    )
+    assert.equal(synced[0].resumableSessionId, 'dsh-provider-42')
+    assert.equal(synced[0].terminalId, null)
+    assert.equal(synced[0].pinned, true)
+    assert.equal(synced[0].note, '重要备忘')
+
+    // Prefix-only match or duplicate exact titles must NOT be resolved to a wrong provider ID
+    const prefixOnly = makeSession({
+      sessionId: 'orca-dsh-other',
+      orcaSessionId: 'orca-dsh-other',
+      resumableSessionId: 'dsh-provider-99',
+      agent: 'dsh',
+      title: '协议调试记录 续集',
+      workspaceId: 'folder:ws-1',
+      workspaceName: 'workspace-a',
+      running: false,
+      sourceKind: 'history',
+    })
+    const noPrefixHeal = resolveVerifiedResumableSessionId({
+      target: annotated[0],
+      historySessions: [prefixOnly],
+      nativeIdToParent: new Map(),
+    })
+    assert.equal(noPrefixHeal.resumableSessionId, null)
   })
 })
