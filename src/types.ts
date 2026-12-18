@@ -40,6 +40,8 @@ export interface SessionRecord {
   orcaSessionId: string | null
   /** Latest provider native session id to pass to `agent.resume` / CLI resume */
   resumableSessionId?: string | null
+  /** Exact CLI resume command when indexed by Orca */
+  resumeCommand?: string | null
   /** All underlying provider nativeIds merged into this complete conversation */
   chainIds?: string[]
   /** Live terminal handle when backed by an open terminal */
@@ -67,6 +69,7 @@ export interface FavoriteItem {
   sessionId: string
   orcaSessionId: string | null
   resumableSessionId?: string | null
+  resumeCommand?: string | null
   terminalId: string | null
   sourceKind: SessionSourceKind
   agent: string

@@ -1156,6 +1156,12 @@
           return true
         }
 
+        function getVisibleHistoryBase() {
+          return state.multiTurnOnly
+            ? state.historySessions.filter(isMultiTurnSession)
+            : state.historySessions
+        }
+
         function getCurrentHistoryDataset() {
           const trimmed = state.query.trim()
           let base
@@ -1186,15 +1192,13 @@
             })),
           ]
 
-          // Strict invariant: every count shown equals the exact number of loaded items for that host in the current view
+          // Strict invariant: every count shown equals the exact number of visible items for that host in the current view
           const countSource =
             state.selectedView === 'favorites'
               ? state.favorites
               : state.selectedView === 'active'
                 ? state.liveSessions
-                : state.multiTurnOnly
-                  ? state.historySessions.filter(isMultiTurnSession)
-                  : state.historySessions
+                : getVisibleHistoryBase()
 
           els.serverBar.innerHTML = hostItems
             .map((h) => {
@@ -1230,10 +1234,7 @@
         function renderViewTabs() {
           const favCount = countForHost(state.favorites, state.selectedHost)
           const liveCount = countForHost(state.liveSessions, state.selectedHost)
-          const histBase = state.multiTurnOnly
-            ? state.historySessions.filter(isMultiTurnSession)
-            : state.historySessions
-          const histCount = countForHost(histBase, state.selectedHost)
+          const histCount = countForHost(getVisibleHistoryBase(), state.selectedHost)
 
           const tabs = [
             { id: 'favorites', label: '已收藏', count: favCount },
@@ -1627,10 +1628,10 @@
                 '<div>' +
                 (state.query
                   ? '换个关键词试试，或切换到「全部」服务器查看。'
-                  : '在「活跃会话」或「历史检索」中点星标即可收藏，也可按 <span class="kbd">⌘⇧D</span> 收藏当前活跃会话。') +
+                  : '在「活跃会话」或「历史会话」中点星标即可收藏，也可按 <span class="kbd">⌘⇧D</span> 收藏当前活跃会话。') +
                 '</div>' +
                 (!state.query
-                  ? '<div class="empty-actions"><button class="mini-btn" type="button" data-jump-view="active">查看活跃会话</button><button class="mini-btn" type="button" data-jump-view="history">去历史检索</button></div>'
+                  ? '<div class="empty-actions"><button class="mini-btn" type="button" data-jump-view="active">查看活跃会话</button><button class="mini-btn" type="button" data-jump-view="history">查看历史会话</button></div>'
                   : '') +
                 '</div>'
               return
@@ -1706,10 +1707,10 @@
             '<div class="filter-pills">' +
             '<button class="filter-pill' +
             (!state.multiTurnOnly ? ' active' : '') +
-            '" type="button" data-multi-filter="all">全部完整会话</button>' +
+            '" type="button" data-multi-filter="all">全部</button>' +
             '<button class="filter-pill' +
             (state.multiTurnOnly ? ' active' : '') +
-            '" type="button" data-multi-filter="multi">仅多轮 (≥2 轮)</button>' +
+            '" type="button" data-multi-filter="multi">仅多轮</button>' +
             '</div>' +
             '<span class="num">共 ' +
             filtered.length +
@@ -1717,10 +1718,10 @@
             '</div>'
 
           const remoteHint =
-            !trimmed && hostObj && hostObj.kind === 'environment'
+            !trimmed && hostObj && hostObj.kind === 'environment' && filtered.length <= 3
               ? '<div class="remote-hint">' +
                 escapeHtml(hostObj.label) +
-                ' 已列出当前在线会话；输入关键词即可全文搜索该服务器的历史记录并按完整会话归并。</div>'
+                ' 未读取到完整远程历史缓存，可输入关键词全文搜索，或检查本机 SSH 别名配置。</div>'
               : ''
 
           if (filtered.length === 0) {
@@ -2115,6 +2116,7 @@
             const cached = state.previewCache.get(key)
             const cmd =
               cached?.resumeCommand ||
+              entry.item.resumeCommand ||
               buildResumeCommandLocal(
                 entry.item.agent,
                 entry.item.resumableSessionId || entry.item.sessionId,
@@ -2232,6 +2234,7 @@
             const cached = state.previewCache.get(cardKey)
             const cmd =
               cached?.resumeCommand ||
+              entry.item.resumeCommand ||
               buildResumeCommandLocal(
                 entry.item.agent,
                 entry.item.resumableSessionId || entry.item.sessionId,

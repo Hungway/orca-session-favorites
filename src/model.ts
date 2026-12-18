@@ -149,6 +149,79 @@ export function cleanSnippet(raw: string | null | undefined): string | null {
   return s.length > 0 ? s.slice(0, 220) : null
 }
 
+export function isBotSessionPath(
+  cwd: string | null | undefined,
+  filePath: string | null | undefined,
+): boolean {
+  const hay = `${cwd ?? ''} ${filePath ?? ''}`.toLowerCase()
+  return (
+    hay.includes('/.orca/bots/') ||
+    hay.includes('\\.orca\\bots\\') ||
+    hay.includes('--orca-bots-')
+  )
+}
+
+export function isTempProbePath(
+  cwd: string | null | undefined,
+  filePath: string | null | undefined,
+): boolean {
+  const c = (cwd ?? '').trim().toLowerCase()
+  const f = (filePath ?? '').trim().toLowerCase()
+  return (
+    c.includes('/quota-') ||
+    f.includes('/quota-') ||
+    f.includes('/t/quota-') ||
+    c.startsWith('/private/var/folders/') ||
+    c.startsWith('/var/folders/') ||
+    f.includes('-private-var-folders-') ||
+    c === '/tmp' ||
+    c === '/private/tmp' ||
+    c.startsWith('/tmp/') ||
+    c.startsWith('/private/tmp/')
+  )
+}
+
+/**
+ * Pure source-based exclusion (never matches user titles or message content):
+ * excludes Bot sessions, scheduled automation runs, temporary probe directories, and 0-message stubs.
+ */
+export function isExcludedSessionSource(params: {
+  sessionId?: string | null | undefined
+  orcaSessionId?: string | null | undefined
+  workspaceId?: string | null | undefined
+  cwd?: string | null | undefined
+  filePath?: string | null | undefined
+  messageCount?: number | null | undefined
+  excludedSessionIds?: ReadonlySet<string>
+  excludedWorkspaceIds?: ReadonlySet<string>
+}): boolean {
+  const sid = (params.sessionId ?? '').trim()
+  const oid = (params.orcaSessionId ?? '').trim()
+  const wsId = (params.workspaceId ?? '').trim()
+
+  if (sid.startsWith('bot-group-member-') || oid.startsWith('bot-group-member-')) {
+    return true
+  }
+  if (params.excludedSessionIds) {
+    if ((sid && params.excludedSessionIds.has(sid)) || (oid && params.excludedSessionIds.has(oid))) {
+      return true
+    }
+  }
+  if (wsId && params.excludedWorkspaceIds?.has(wsId)) {
+    return true
+  }
+  if (isBotSessionPath(params.cwd, params.filePath)) {
+    return true
+  }
+  if (isTempProbePath(params.cwd, params.filePath)) {
+    return true
+  }
+  if (typeof params.messageCount === 'number' && params.messageCount <= 0) {
+    return true
+  }
+  return false
+}
+
 function extractIdTail(id: string | null | undefined): string | null {
   if (!id) return null
   const idx = id.lastIndexOf(':')
@@ -282,6 +355,8 @@ export function parseStoredFavorites(raw: unknown): FavoriteItem[] {
         typeof e.resumableSessionId === 'string' && e.resumableSessionId
           ? e.resumableSessionId
           : null,
+      resumeCommand:
+        typeof e.resumeCommand === 'string' && e.resumeCommand ? e.resumeCommand : null,
       terminalId: typeof e.terminalId === 'string' && e.terminalId ? e.terminalId : null,
       sourceKind,
       agent,
@@ -321,6 +396,7 @@ export function sessionToFavorite(session: SessionRecord, now = Date.now()): Fav
     sessionId: session.sessionId,
     orcaSessionId: session.orcaSessionId,
     resumableSessionId: session.resumableSessionId ?? null,
+    resumeCommand: session.resumeCommand ?? null,
     terminalId: session.terminalId,
     sourceKind: session.sourceKind,
     agent: session.agent,
@@ -400,6 +476,7 @@ export function syncFavoritesWithLiveSessions(
       ...fav,
       hostLabel: live.hostLabel || fav.hostLabel,
       resumableSessionId: live.resumableSessionId ?? fav.resumableSessionId ?? null,
+      resumeCommand: live.resumeCommand ?? fav.resumeCommand ?? null,
       terminalId: live.terminalId ?? fav.terminalId,
       workspaceId: live.workspaceId ?? fav.workspaceId,
       workspaceName: live.workspaceName ?? fav.workspaceName,
@@ -449,62 +526,80 @@ export function deduplicateSessions(sessions: SessionRecord[]): SessionRecord[] 
   return [...map.values()].sort((a, b) => b.updatedAt - a.updatedAt)
 }
 
+function normalizeTitleForMatch(title: string | null | undefined): string {
+  return (title ?? '')
+    .replace(/^[\s✦🐋🤖⚡•·-]+/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase()
+}
+
 /**
- * Merges complete multi-turn Orca conversations with live sessions and standalone CLI history,
- * suppressing any split single-turn fragments that belong to a parent conversation's handle chain.
+ * Merges complete multi-turn conversations with live sessions and standalone CLI history,
+ * suppressing split fragments, excluded sources, and exact unique live-vs-history duplicates.
  */
 export function mergeCompleteAndCliSessions(
   completeSessions: SessionRecord[],
   cliHistorySessions: SessionRecord[],
   liveSessions: SessionRecord[],
   nativeIdToParent: Map<string, SessionRecord>,
+  excludedSessionIds?: ReadonlySet<string>,
+  excludedWorkspaceIds?: ReadonlySet<string>,
 ): SessionRecord[] {
   const byKey = new Map<string, SessionRecord>()
   const byOrcaId = new Map<string, SessionRecord>()
+  const byResumableId = new Map<string, SessionRecord>()
+
+  const register = (s: SessionRecord) => {
+    byKey.set(s.favoriteId, s)
+    if (s.orcaSessionId) byOrcaId.set(`${s.hostKey}::${s.orcaSessionId}`, s)
+    if (s.resumableSessionId) byResumableId.set(`${s.hostKey}::${s.resumableSessionId}`, s)
+  }
 
   // 1. Seed with complete multi-turn conversations
   for (const s of completeSessions) {
-    byKey.set(s.favoriteId, s)
-    if (s.orcaSessionId) byOrcaId.set(`${s.hostKey}::${s.orcaSessionId}`, s)
-  }
-
-  // 2. Overlay live sessions (preserving multi-turn counts & chainIds while adding live status/handles)
-  for (const live of liveSessions) {
-    const existing =
-      byKey.get(live.favoriteId) ??
-      (live.orcaSessionId ? byOrcaId.get(`${live.hostKey}::${live.orcaSessionId}`) : undefined)
-    if (existing) {
-      const merged: SessionRecord = {
-        ...existing,
-        title: live.title || existing.title,
-        terminalId: live.terminalId ?? existing.terminalId,
-        workspaceId: live.workspaceId ?? existing.workspaceId,
-        workspaceName: live.workspaceName ?? existing.workspaceName,
-        cwd: live.cwd ?? existing.cwd,
-        branch: live.branch ?? existing.branch,
-        snippet: live.snippet ?? existing.snippet,
-        state: live.state,
-        running: true,
-        updatedAt: Math.max(existing.updatedAt, live.updatedAt),
-      }
-      byKey.set(existing.favoriteId, merged)
-      if (existing.orcaSessionId) byOrcaId.set(`${existing.hostKey}::${existing.orcaSessionId}`, merged)
-    } else {
-      byKey.set(live.favoriteId, live)
-      if (live.orcaSessionId) byOrcaId.set(`${live.hostKey}::${live.orcaSessionId}`, live)
+    if (
+      isExcludedSessionSource({
+        sessionId: s.sessionId,
+        orcaSessionId: s.orcaSessionId,
+        workspaceId: s.workspaceId,
+        cwd: s.cwd,
+        messageCount: s.messageCount,
+        excludedSessionIds,
+        excludedWorkspaceIds,
+      })
+    ) {
+      continue
     }
+    register(s)
   }
 
-  // 3. Add standalone CLI sessions that are NOT split fragments of any complete conversation
+  // 2. Add standalone CLI sessions that are NOT excluded sources and NOT split fragments of any complete conversation
   for (const cli of cliHistorySessions) {
+    if (
+      isExcludedSessionSource({
+        sessionId: cli.sessionId,
+        orcaSessionId: cli.orcaSessionId,
+        workspaceId: cli.workspaceId,
+        cwd: cli.cwd,
+        messageCount: cli.messageCount ?? 0,
+        excludedSessionIds,
+        excludedWorkspaceIds,
+      })
+    ) {
+      continue
+    }
     const parent =
+      nativeIdToParent.get(`${cli.hostKey}::${cli.sessionId}`) ??
       nativeIdToParent.get(cli.sessionId) ??
-      (cli.orcaSessionId ? nativeIdToParent.get(cli.orcaSessionId) : undefined)
+      (cli.orcaSessionId
+        ? nativeIdToParent.get(`${cli.hostKey}::${cli.orcaSessionId}`) ??
+          nativeIdToParent.get(cli.orcaSessionId)
+        : undefined)
     if (parent && parent.hostKey === cli.hostKey) {
-      // Absorb fresher metadata (like branch or updatedAt) into parent without creating a duplicate row
       const cur = byKey.get(parent.favoriteId)
       if (cur) {
-        byKey.set(parent.favoriteId, {
+        register({
           ...cur,
           branch: cur.branch ?? cli.branch,
           updatedAt: Math.max(cur.updatedAt, cli.updatedAt),
@@ -513,10 +608,81 @@ export function mergeCompleteAndCliSessions(
       continue
     }
     if (!byKey.has(cli.favoriteId)) {
-      byKey.set(cli.favoriteId, {
+      register({
         ...cli,
         resumableSessionId: cli.resumableSessionId ?? cli.sessionId,
       })
+    }
+  }
+
+  // 3. Overlay live sessions into matching history conversations:
+  //    First by exact ID; only when no ID matches, require exact normalized title AND a unique candidate in the same workspace.
+  for (const live of liveSessions) {
+    if (
+      isExcludedSessionSource({
+        sessionId: live.sessionId,
+        orcaSessionId: live.orcaSessionId,
+        workspaceId: live.workspaceId,
+        cwd: live.cwd,
+        excludedSessionIds,
+        excludedWorkspaceIds,
+      })
+    ) {
+      continue
+    }
+
+    let existing =
+      byKey.get(live.favoriteId) ??
+      (live.orcaSessionId ? byOrcaId.get(`${live.hostKey}::${live.orcaSessionId}`) : undefined) ??
+      (live.resumableSessionId
+        ? byResumableId.get(`${live.hostKey}::${live.resumableSessionId}`)
+        : undefined) ??
+      byResumableId.get(`${live.hostKey}::${live.sessionId}`)
+
+    if (!existing) {
+      const liveNormTitle = normalizeTitleForMatch(live.title)
+      if (liveNormTitle.length > 0) {
+        const exactMatches: SessionRecord[] = []
+        for (const cand of byKey.values()) {
+          if (cand.hostKey !== live.hostKey) continue
+          if (cand.agent.toLowerCase() !== live.agent.toLowerCase()) continue
+          const sameWs =
+            (cand.workspaceId && live.workspaceId && cand.workspaceId === live.workspaceId) ||
+            (cand.workspaceName &&
+              live.workspaceName &&
+              cand.workspaceName.toLowerCase() === live.workspaceName.toLowerCase())
+          if (!sameWs) continue
+          if (normalizeTitleForMatch(cand.title) === liveNormTitle) {
+            exactMatches.push(cand)
+          }
+        }
+        if (exactMatches.length === 1) {
+          existing = exactMatches[0]
+        }
+      }
+    }
+
+    if (existing) {
+      register({
+        ...existing,
+        orcaSessionId: existing.orcaSessionId ?? live.orcaSessionId,
+        title: existing.title || live.title,
+        terminalId: live.terminalId ?? existing.terminalId,
+        workspaceId: existing.workspaceId ?? live.workspaceId,
+        workspaceName: existing.workspaceName ?? live.workspaceName,
+        cwd: existing.cwd ?? live.cwd,
+        branch: existing.branch ?? live.branch,
+        snippet: existing.snippet ?? live.snippet,
+        state: live.state,
+        running: true,
+        updatedAt: Math.max(existing.updatedAt, live.updatedAt),
+      })
+    } else if (
+      // Only add an unmatched live session to history if it has actual messages/content (skip empty live shell tabs)
+      (live.messageCount ?? 0) > 0 ||
+      Boolean(live.snippet)
+    ) {
+      register(live)
     }
   }
 

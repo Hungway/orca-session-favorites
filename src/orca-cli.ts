@@ -4,6 +4,7 @@ import {
   buildFavoriteId,
   cleanSnippet,
   cleanTitle,
+  isExcludedSessionSource,
   matchTerminalHandle,
   normalizeHosts,
   resolveDesktopWorkspaceId,
@@ -96,9 +97,63 @@ interface RawCliAgent {
   updatedAt?: number | null
 }
 
+export async function fetchAutomationExcludedIds(host: HostInfo): Promise<{
+  sessionIds: Set<string>
+  workspaceIds: Set<string>
+}> {
+  const sessionIds = new Set<string>()
+  const workspaceIds = new Set<string>()
+
+  const runsArgs = ['automations', 'runs', '--json']
+  const listArgs = ['automations', 'list', '--json']
+  if (host.envSelector) {
+    runsArgs.push('--environment', host.envSelector)
+    listArgs.push('--environment', host.envSelector)
+  }
+
+  const [runsRes, listRes] = await Promise.all([
+    runOrcaJson<{
+      runs?: {
+        chatSessionId?: string | null
+        terminalSessionId?: string | null
+        workspaceId?: string | null
+      }[]
+    }>(runsArgs, 5000),
+    runOrcaJson<{
+      automations?: {
+        bot?: { chat?: { sessionId?: string | null } | null } | null
+        workspaceId?: string | null
+      }[]
+    }>(listArgs, 5000),
+  ])
+
+  for (const r of runsRes.result?.runs ?? []) {
+    if (typeof r?.chatSessionId === 'string' && r.chatSessionId) {
+      sessionIds.add(r.chatSessionId)
+    }
+    if (typeof r?.terminalSessionId === 'string' && r.terminalSessionId) {
+      sessionIds.add(r.terminalSessionId)
+    }
+  }
+  for (const a of listRes.result?.automations ?? []) {
+    if (a?.bot) {
+      if (typeof a.workspaceId === 'string' && a.workspaceId) {
+        workspaceIds.add(a.workspaceId)
+      }
+      if (typeof a.bot.chat?.sessionId === 'string' && a.bot.chat.sessionId) {
+        sessionIds.add(a.bot.chat.sessionId)
+      }
+    }
+  }
+
+  return { sessionIds, workspaceIds }
+}
+
 export async function fetchLiveSessionsForHost(
   host: HostInfo,
   workspaces: WorkspaceSnapshot[],
+  excludedSessionIds?: ReadonlySet<string>,
+  excludedWorkspaceIds?: ReadonlySet<string>,
 ): Promise<{ sessions: SessionRecord[]; online: boolean }> {
   const agentArgs = ['agent', 'list', '--json']
   const termArgs = ['terminal', 'list', '--json']
@@ -123,8 +178,6 @@ export async function fetchLiveSessionsForHost(
   for (const item of agents) {
     const orcaSessionId = typeof item.orcaSessionId === 'string' ? item.orcaSessionId : null
     if (!orcaSessionId) continue
-    // Skip internal bot group member rows if they duplicate a bot workspace unless explicitly named
-    if (orcaSessionId.startsWith('bot-group-member-')) continue
 
     const agent = (item.agent || 'agent').toLowerCase()
     const rawTitle = cleanTitle(item.title, item.workspace || agent)
@@ -135,6 +188,23 @@ export async function fetchLiveSessionsForHost(
       item.workspace,
       null,
     )
+    const wsId = matchedWorkspace?.id ?? item.worktreeId ?? null
+    const cwd = matchedWorkspace?.path ?? null
+
+    if (
+      isExcludedSessionSource({
+        sessionId: orcaSessionId,
+        orcaSessionId,
+        workspaceId: wsId,
+        cwd,
+        excludedSessionIds,
+        excludedWorkspaceIds,
+      }) ||
+      (item.worktreeId && excludedWorkspaceIds?.has(item.worktreeId))
+    ) {
+      continue
+    }
+
     const terminalId = matchTerminalHandle(terminals, item.worktreeId, rawTitle, agent)
     const sourceKind =
       item.kind === 'terminal' || terminalId ? 'live-terminal' : 'live-chat'
@@ -157,9 +227,9 @@ export async function fetchLiveSessionsForHost(
       sourceKind,
       agent,
       title: rawTitle,
-      workspaceId: matchedWorkspace?.id ?? item.worktreeId ?? null,
+      workspaceId: wsId,
       workspaceName: matchedWorkspace?.name ?? item.workspace ?? null,
-      cwd: matchedWorkspace?.path ?? null,
+      cwd,
       branch: matchedWorkspace?.branch ?? null,
       snippet: cleanSnippet(item.lastAssistantMessage),
       state,
@@ -192,6 +262,8 @@ export async function searchSessionsOnHost(
   query: string,
   workspaces: WorkspaceSnapshot[],
   limit = 40,
+  excludedSessionIds?: ReadonlySet<string>,
+  excludedWorkspaceIds?: ReadonlySet<string>,
 ): Promise<{ sessions: SessionRecord[]; error?: string }> {
   const trimmed = query.trim()
   if (!trimmed) return { sessions: [] }
@@ -238,6 +310,23 @@ export async function searchSessionsOnHost(
       typeof hit.structuredSession?.sessionId === 'string' && hit.structuredSession.sessionId
         ? hit.structuredSession.sessionId
         : null
+    const wsId = matchedWorkspace?.id ?? hit.structuredSession?.workspaceId ?? null
+    const title = cleanTitle(hit.title, `${agent} 会话`)
+    const snippet = cleanSnippet(hit.evidence?.snippet)
+    const msgCount = typeof hit.messageCount === 'number' ? hit.messageCount : null
+    if (
+      isExcludedSessionSource({
+        sessionId: hit.sessionId,
+        orcaSessionId: structuredId,
+        workspaceId: wsId,
+        cwd: hit.cwd ?? matchedWorkspace?.path ?? null,
+        messageCount: msgCount ?? 1,
+        excludedSessionIds,
+        excludedWorkspaceIds,
+      })
+    ) {
+      continue
+    }
 
     sessions.push({
       favoriteId: buildFavoriteId(host.key, agent, structuredId || hit.sessionId),
@@ -250,15 +339,15 @@ export async function searchSessionsOnHost(
       terminalId: null,
       sourceKind: 'history',
       agent,
-      title: cleanTitle(hit.title, `${agent} 会话`),
-      workspaceId: matchedWorkspace?.id ?? hit.structuredSession?.workspaceId ?? null,
+      title,
+      workspaceId: wsId,
       workspaceName: matchedWorkspace?.name ?? (hit.cwd ? hit.cwd.split('/').pop() ?? null : null),
       cwd: hit.cwd ?? null,
       branch: hit.branch ?? null,
-      snippet: cleanSnippet(hit.evidence?.snippet),
+      snippet,
       state: 'history',
       running: false,
-      messageCount: typeof hit.messageCount === 'number' ? hit.messageCount : null,
+      messageCount: msgCount,
       updatedAt: parsedTime,
     })
   }

@@ -11,6 +11,9 @@ import {
   deduplicateSessions,
   filterByHostAndQuery,
   formatStatusBarText,
+  isBotSessionPath,
+  isExcludedSessionSource,
+  isTempProbePath,
   matchTerminalHandle,
   mergeCompleteAndCliSessions,
   normalizeHostKeyFromWorkspaceHostId,
@@ -397,5 +400,222 @@ describe('resume command, cli worktree selector & handoff prompt', () => {
     })
     assert.match(prompt, /最初目标：搭建完整监控面板/)
     assert.match(prompt, /第 12 条对话内容/)
+  })
+
+  it('excludes bot, automation, and temp probe sources without matching user titles', () => {
+    assert.equal(isBotSessionPath('/Users/dev/.orca/bots/helper', null), true)
+    assert.equal(isBotSessionPath('/Users/dev/project', null), false)
+    assert.equal(isTempProbePath('/private/var/folders/xx/T/quota-abc123', null), true)
+    assert.equal(isTempProbePath('/tmp/probe', null), true)
+    assert.equal(isTempProbePath('/Users/dev/project', null), false)
+
+    // Excluded by structural source: bot path, bot-group-member, excluded session/workspace IDs, temp probe, 0 messages
+    assert.equal(
+      isExcludedSessionSource({
+        sessionId: 'bot-group-member-123',
+        cwd: '/Users/dev/project',
+        messageCount: 10,
+      }),
+      true,
+    )
+    assert.equal(
+      isExcludedSessionSource({
+        sessionId: 'sess-a',
+        cwd: '/Users/dev/.orca/bots/bot-1',
+        messageCount: 10,
+      }),
+      true,
+    )
+    assert.equal(
+      isExcludedSessionSource({
+        sessionId: 'sess-auto',
+        cwd: '/Users/dev/project',
+        messageCount: 5,
+        excludedSessionIds: new Set(['sess-auto']),
+      }),
+      true,
+    )
+    assert.equal(
+      isExcludedSessionSource({
+        sessionId: 'sess-in-bot-ws',
+        workspaceId: 'folder:bot-ws-1',
+        cwd: null,
+        messageCount: 4,
+        excludedWorkspaceIds: new Set(['folder:bot-ws-1']),
+      }),
+      true,
+    )
+    assert.equal(
+      isExcludedSessionSource({
+        sessionId: 'sess-quota',
+        cwd: '/private/var/folders/xx/T/quota-abc123',
+        messageCount: 2,
+      }),
+      true,
+    )
+    assert.equal(
+      isExcludedSessionSource({
+        sessionId: 'sess-empty',
+        cwd: '/Users/dev/project',
+        messageCount: 0,
+      }),
+      true,
+    )
+
+    // Normal user sessions are NEVER excluded by title or content words
+    assert.equal(
+      isExcludedSessionSource({
+        sessionId: 'user-sess-1',
+        workspaceId: 'folder:user-ws',
+        cwd: '/Users/dev/project',
+        messageCount: 4,
+      }),
+      false,
+    )
+  })
+
+  it('merges live terminal into unique exact-title match, skips empty tabs, and never merges prefix-only or ambiguous titles', () => {
+    // 1. Unique exact-title match merges live terminal UUID with indexed provider session
+    const indexed = makeSession({
+      sessionId: 'native-001',
+      orcaSessionId: null,
+      resumableSessionId: 'native-001',
+      agent: 'antigravity',
+      title: '插件开发任务',
+      workspaceId: 'folder:ws-1',
+      workspaceName: 'workspace-a',
+      turnCount: 4,
+      messageCount: 8,
+      running: false,
+      sourceKind: 'history',
+      updatedAt: 2000,
+    })
+    const liveExact = makeSession({
+      sessionId: 'term-uuid-001',
+      orcaSessionId: 'term-uuid-001',
+      terminalId: 'term_live_1',
+      agent: 'antigravity',
+      title: '插件开发任务',
+      workspaceId: 'folder:ws-1',
+      workspaceName: 'workspace-a',
+      messageCount: null,
+      running: true,
+      sourceKind: 'live-terminal',
+      updatedAt: 3000,
+    })
+    const emptyLiveTab = makeSession({
+      sessionId: 'empty-tab-uuid',
+      orcaSessionId: 'empty-tab-uuid',
+      agent: 'claude',
+      title: 'main',
+      workspaceId: 'folder:ws-2',
+      workspaceName: 'main',
+      messageCount: null,
+      snippet: null,
+      running: true,
+      sourceKind: 'live-terminal',
+      updatedAt: 4000,
+    })
+
+    const mergedExact = mergeCompleteAndCliSessions(
+      [indexed],
+      [],
+      [liveExact, emptyLiveTab],
+      new Map(),
+    )
+    assert.equal(mergedExact.length, 1)
+    assert.equal(mergedExact[0].sessionId, 'native-001')
+    assert.equal(mergedExact[0].terminalId, 'term_live_1')
+    assert.equal(mergedExact[0].running, true)
+    assert.equal(mergedExact[0].turnCount, 4)
+
+    // 2. Two different sessions with prefix-matching titles MUST NOT merge
+    const prefixHist = makeSession({
+      sessionId: 'native-prefix-a',
+      orcaSessionId: null,
+      resumableSessionId: 'native-prefix-a',
+      agent: 'codex',
+      title: '接口排查与性能优化',
+      workspaceId: 'folder:ws-1',
+      workspaceName: 'workspace-a',
+      messageCount: 10,
+      running: false,
+      sourceKind: 'history',
+      updatedAt: 2000,
+    })
+    const prefixLive = makeSession({
+      sessionId: 'live-prefix-b',
+      orcaSessionId: 'live-prefix-b',
+      terminalId: 'term_live_2',
+      agent: 'codex',
+      title: '接口排查',
+      workspaceId: 'folder:ws-1',
+      workspaceName: 'workspace-a',
+      snippet: '另一条不同会话的内容',
+      messageCount: 2,
+      running: true,
+      sourceKind: 'live-terminal',
+      updatedAt: 3000,
+    })
+    const mergedPrefix = mergeCompleteAndCliSessions(
+      [prefixHist],
+      [],
+      [prefixLive],
+      new Map(),
+    )
+    assert.equal(mergedPrefix.length, 2)
+    assert.deepEqual(
+      mergedPrefix.map((s) => s.sessionId).sort(),
+      ['live-prefix-b', 'native-prefix-a'],
+    )
+
+    // 3. Ambiguous exact-title candidates (2 history sessions share the same title) MUST NOT merge
+    const dupA = makeSession({
+      sessionId: 'native-dup-a',
+      orcaSessionId: null,
+      resumableSessionId: 'native-dup-a',
+      agent: 'claude',
+      title: '默认会话',
+      workspaceId: 'folder:ws-1',
+      workspaceName: 'workspace-a',
+      messageCount: 6,
+      running: false,
+      sourceKind: 'history',
+      updatedAt: 1000,
+    })
+    const dupB = makeSession({
+      sessionId: 'native-dup-b',
+      orcaSessionId: null,
+      resumableSessionId: 'native-dup-b',
+      agent: 'claude',
+      title: '默认会话',
+      workspaceId: 'folder:ws-1',
+      workspaceName: 'workspace-a',
+      messageCount: 8,
+      running: false,
+      sourceKind: 'history',
+      updatedAt: 2000,
+    })
+    const liveAmbiguous = makeSession({
+      sessionId: 'live-dup-c',
+      orcaSessionId: 'live-dup-c',
+      terminalId: 'term_live_3',
+      agent: 'claude',
+      title: '默认会话',
+      workspaceId: 'folder:ws-1',
+      workspaceName: 'workspace-a',
+      snippet: '新开的同名会话',
+      messageCount: 2,
+      running: true,
+      sourceKind: 'live-terminal',
+      updatedAt: 3000,
+    })
+    const mergedAmbiguous = mergeCompleteAndCliSessions(
+      [dupA, dupB],
+      [],
+      [liveAmbiguous],
+      new Map(),
+    )
+    assert.equal(mergedAmbiguous.length, 3)
   })
 })

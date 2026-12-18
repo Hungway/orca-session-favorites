@@ -1,0 +1,780 @@
+import { execFile, spawn } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import {
+  buildFavoriteId,
+  cleanSnippet,
+  cleanTitle,
+  isExcludedSessionSource,
+  resolveDesktopWorkspaceId,
+} from './model.ts'
+import type {
+  HostInfo,
+  SessionRecord,
+  TranscriptMessage,
+  WorkspaceSnapshot,
+} from './types.ts'
+
+export function resolveLocalOrcaDataDir(): string {
+  if (process.platform === 'darwin') {
+    return join(homedir(), 'Library', 'Application Support', 'orca')
+  }
+  const xdg = join(homedir(), '.orca')
+  return existsSync(xdg) ? xdg : join(homedir(), '.config', 'orca')
+}
+
+export function resolveSshAliasForHost(hostName: string): string | null {
+  const sshConfigPath = join(homedir(), '.ssh', 'config')
+  if (!existsSync(sshConfigPath)) return null
+  try {
+    const text = readFileSync(sshConfigPath, 'utf8')
+    const target = hostName.trim().toLowerCase()
+    if (!target) return null
+    const aliases: string[] = []
+    for (const line of text.split(/\r?\n/)) {
+      const m = line.match(/^\s*Host\s+(.+)$/i)
+      if (!m) continue
+      for (const token of m[1].trim().split(/\s+/)) {
+        if (!token || token.includes('*') || token.includes('?')) continue
+        aliases.push(token)
+      }
+    }
+    const exact = aliases.find((a) => a.toLowerCase() === target)
+    if (exact) return exact
+    const prefix = aliases.find(
+      (a) => a.toLowerCase().startsWith(target + '-') || target.startsWith(a.toLowerCase() + '-'),
+    )
+    return prefix ?? null
+  } catch {
+    return null
+  }
+}
+
+const PY_LIST_SESSIONS_SCRIPT = String.raw`
+import os, sys, json, sqlite3
+
+def pick_orca_dir(override):
+    if override and os.path.isdir(override):
+        return override
+    candidates = [
+        os.path.expanduser("~/Library/Application Support/orca"),
+        os.path.expanduser("~/.orca"),
+        os.path.expanduser("~/.config/orca"),
+        os.path.expanduser("~/.local/share/orca"),
+    ]
+    for c in candidates:
+        if os.path.exists(os.path.join(c, "ai-vault", "session-search.sqlite")):
+            return c
+    for c in candidates:
+        if os.path.exists(os.path.join(c, "agent-session-domain.db")):
+            return c
+    return ""
+
+base = pick_orca_dir(sys.argv[1] if len(sys.argv) > 1 else "")
+if not base:
+    print(json.dumps({"ok": False, "sessions": [], "chainMap": {}}))
+    sys.exit(0)
+
+domain_db = os.path.join(base, "agent-session-domain.db")
+search_db = os.path.join(base, "ai-vault", "session-search.sqlite")
+
+parents = {}
+chain_map = {}
+excluded_workspaces = set()
+excluded_session_ids = set()
+
+if os.path.exists(domain_db):
+    try:
+        dcon = sqlite3.connect(f"file:{domain_db}?mode=ro", uri=True, timeout=3.0)
+        turn_stats = {}
+        try:
+            for sid, ut, mc in dcon.execute("""
+                SELECT session_id,
+                       SUM(CASE WHEN message_role='user' THEN 1 ELSE 0 END),
+                       COUNT(*)
+                FROM journal_items
+                WHERE hidden=0 AND subagent_row=0 AND kind='message'
+                  AND message_role IN ('user','assistant')
+                GROUP BY session_id
+            """):
+                turn_stats[sid] = (ut or 0, mc or 0)
+        except Exception:
+            pass
+
+        raw_domain_rows = []
+        for sid, rj, adopted in dcon.execute("SELECT session_id, record_json, adopted_native_id FROM agent_session_records"):
+            try:
+                r = json.loads(rj)
+            except Exception:
+                continue
+            loc = r.get("location") or {}
+            if (loc.get("executionHostId") or "local") != "local":
+                continue
+            ws_id = loc.get("workspaceId") or ""
+            is_bot_or_auto = (
+                sid.startswith("bot-group-member-")
+                or bool(r.get("instructionsKey"))
+                or bool(r.get("botContextKeys"))
+                or bool(r.get("automationId"))
+                or bool(r.get("automationRunId"))
+            )
+            if is_bot_or_auto and ws_id:
+                excluded_workspaces.add(ws_id)
+            raw_domain_rows.append((sid, r, adopted, ws_id, is_bot_or_auto))
+
+        for sid, r, adopted, ws_id, is_bot_or_auto in raw_domain_rows:
+            chain_ids = []
+            seen_c = set()
+            for link in (r.get("providerHandleChain") or []):
+                h = (link or {}).get("handle") or {}
+                for k in ("nativeId", "sessionId", "threadId"):
+                    v = h.get(k)
+                    if isinstance(v, str) and v.strip() and v.strip() not in seen_c:
+                        seen_c.add(v.strip())
+                        chain_ids.append(v.strip())
+            latest_native = (adopted.strip() if isinstance(adopted, str) and adopted.strip() else (chain_ids[-1] if chain_ids else None))
+
+            if is_bot_or_auto or (ws_id and ws_id in excluded_workspaces):
+                excluded_session_ids.add(sid)
+                if latest_native:
+                    excluded_session_ids.add(latest_native)
+                for cid in chain_ids:
+                    excluded_session_ids.add(cid)
+                continue
+
+            cname = (r.get("conversationName") or "").strip()
+            ptitle = (r.get("providerConversationTitle") or "").strip()
+            best_title = cname if (cname and cname.lower() != "home") else (ptitle if (ptitle and ptitle.lower() != "home") else cname)
+            ut, mc = turn_stats.get(sid, (0, 0))
+            last_turn = r.get("lastTurn") or {}
+            snippet = (last_turn.get("reply") or last_turn.get("prompt") or "")[:160]
+            info = {
+                "orcaSessionId": sid,
+                "agent": (r.get("provider") or "agent").lower(),
+                "title": best_title,
+                "workspaceId": ws_id or None,
+                "updatedAt": r.get("updatedAt") or r.get("createdAt") or 0,
+                "resumableSessionId": latest_native,
+                "turnCount": ut,
+                "messageCount": mc,
+                "snippet": snippet,
+                "chainIds": chain_ids,
+            }
+            parents[sid] = info
+            chain_map[sid] = sid
+            for cid in chain_ids:
+                chain_map[cid] = sid
+            if latest_native:
+                chain_map[latest_native] = sid
+        dcon.close()
+    except Exception:
+        pass
+
+search_rows = []
+if os.path.exists(search_db):
+    try:
+        scon = sqlite3.connect(f"file:{search_db}?mode=ro", uri=True, timeout=3.0)
+        # Fetch latest snippet per session in one lightweight query
+        last_snippets = {}
+        try:
+            for srid, role, utxt, atxt in scon.execute("""
+                SELECT m.session_row_id, m.role, substr(f.user_text, 1, 160), substr(f.assistant_text, 1, 160)
+                FROM messages m
+                JOIN (SELECT session_row_id, MAX(id) AS max_id FROM messages WHERE role IN ('user','assistant') GROUP BY session_row_id) lm
+                  ON lm.max_id = m.id
+                JOIN messages_fts f ON f.rowid = m.id
+            """):
+                txt = (atxt if role == "assistant" else utxt) or utxt or atxt or ""
+                if txt.strip():
+                    last_snippets[srid] = txt.strip()
+        except Exception:
+            pass
+
+        user_turn_counts = {}
+        try:
+            for srid, cnt in scon.execute("SELECT session_row_id, COUNT(*) FROM messages WHERE role='user' GROUP BY session_row_id"):
+                user_turn_counts[srid] = cnt or 0
+        except Exception:
+            pass
+
+        for rid, agent, sid, fp, title, cwd, branch, created_at, updated_at, mc, rcmd, chash, chcnt in scon.execute("""
+            SELECT id, agent, session_id, file_path, title, cwd, branch, created_at, updated_at,
+                   message_count, resume_command, content_hash, content_hash_count
+            FROM sessions
+            ORDER BY updated_at DESC
+        """):
+            search_rows.append({
+                "rowId": rid,
+                "agent": (agent or "agent").lower(),
+                "sessionId": sid,
+                "filePath": fp,
+                "title": title,
+                "cwd": cwd,
+                "branch": branch,
+                "createdAt": created_at,
+                "updatedAt": updated_at,
+                "messageCount": mc or 0,
+                "turnCount": user_turn_counts.get(rid, 0),
+                "resumeCommand": rcmd or "",
+                "contentHash": chash or "",
+                "contentHashCount": chcnt or 0,
+                "snippet": last_snippets.get(rid, ""),
+            })
+        scon.close()
+    except Exception:
+        pass
+
+print(json.dumps({
+    "ok": True,
+    "parents": list(parents.values()),
+    "chainMap": chain_map,
+    "searchRows": search_rows,
+    "excludedWorkspaces": list(excluded_workspaces),
+    "excludedSessionIds": list(excluded_session_ids),
+}, ensure_ascii=False))
+`
+
+const PY_READ_TRANSCRIPT_SCRIPT = String.raw`
+import os, sys, json, sqlite3
+
+def pick_orca_dir(override):
+    if override and os.path.isdir(override):
+        return override
+    for c in (
+        os.path.expanduser("~/Library/Application Support/orca"),
+        os.path.expanduser("~/.orca"),
+        os.path.expanduser("~/.config/orca"),
+        os.path.expanduser("~/.local/share/orca"),
+    ):
+        if os.path.exists(os.path.join(c, "ai-vault", "session-search.sqlite")) or os.path.exists(os.path.join(c, "agent-session-domain.db")):
+            return c
+    return ""
+
+orca_sid = sys.argv[1] if len(sys.argv) > 1 else ""
+native_sid = sys.argv[2] if len(sys.argv) > 2 else ""
+base = pick_orca_dir(sys.argv[3] if len(sys.argv) > 3 else "")
+
+messages = []
+resume_cmd = ""
+cwd = None
+branch = None
+
+def extract_blocks(pj):
+    try:
+        p = json.loads(pj)
+        blocks = (p.get("body") or {}).get("blocks")
+        if isinstance(blocks, list):
+            parts = [b.get("text", "").strip() for b in blocks if isinstance(b, dict) and isinstance(b.get("text"), str) and b.get("text").strip()]
+            if parts:
+                return "\n".join(parts)
+        txt = (p.get("body") or {}).get("text")
+        if isinstance(txt, str):
+            return txt.strip()
+    except Exception:
+        pass
+    return ""
+
+# 1. Try complete Orca journal first (full multi-turn timeline across handle rotations)
+domain_db = os.path.join(base, "agent-session-domain.db") if base else ""
+if orca_sid and domain_db and os.path.exists(domain_db):
+    try:
+        dcon = sqlite3.connect(f"file:{domain_db}?mode=ro", uri=True, timeout=3.0)
+        for role, pj in dcon.execute("""
+            SELECT message_role, payload_json
+            FROM journal_items
+            WHERE session_id = ? AND hidden = 0 AND subagent_row = 0
+              AND kind = 'message' AND message_role IN ('user', 'assistant')
+            ORDER BY sequence ASC, sequence_index ASC, ordinal ASC
+        """, (orca_sid,)):
+            txt = extract_blocks(pj)
+            if txt:
+                messages.append({"role": role, "text": txt})
+        dcon.close()
+    except Exception:
+        pass
+
+# 2. Fallback / supplement from session-search.sqlite (works for standalone CLI sessions on local and remote hosts)
+search_db = os.path.join(base, "ai-vault", "session-search.sqlite") if base else ""
+if search_db and os.path.exists(search_db):
+    try:
+        scon = sqlite3.connect(f"file:{search_db}?mode=ro", uri=True, timeout=3.0)
+        candidates = [x for x in (native_sid, orca_sid) if x]
+        row = None
+        for cid in candidates:
+            row = scon.execute("""
+                SELECT id, resume_command, cwd, branch
+                FROM sessions
+                WHERE session_id = ?
+                ORDER BY message_count DESC, updated_at DESC
+                LIMIT 1
+            """, (cid,)).fetchone()
+            if row:
+                break
+        if row:
+            srid, rcmd, scwd, sbranch = row
+            resume_cmd = rcmd or ""
+            cwd = scwd
+            branch = sbranch
+            if not messages:
+                for role, utxt, atxt in scon.execute("""
+                    SELECT m.role, f.user_text, f.assistant_text
+                    FROM messages m
+                    JOIN messages_fts f ON f.rowid = m.id
+                    WHERE m.session_row_id = ? AND m.role IN ('user', 'assistant')
+                    ORDER BY m.id ASC
+                """, (srid,)):
+                    txt = (atxt if role == "assistant" else utxt) or utxt or atxt or ""
+                    if txt.strip():
+                        messages.append({"role": role, "text": txt.strip()})
+        scon.close()
+    except Exception:
+        pass
+
+print(json.dumps({
+    "ok": True,
+    "messages": messages,
+    "resumeCommand": resume_cmd,
+    "cwd": cwd,
+    "branch": branch,
+}, ensure_ascii=False))
+`
+
+function runPythonScript(
+  script: string,
+  args: string[],
+  sshAlias: string | null,
+  timeoutMs = 9000,
+): Promise<{ ok: boolean; stdout: string; error?: string }> {
+  return new Promise((resolve) => {
+    const cmd = sshAlias ? 'ssh' : 'python3'
+    const cmdArgs = sshAlias
+      ? ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=4', sshAlias, 'python3', '-', ...args]
+      : ['-', ...args]
+
+    const child = spawn(cmd, cmdArgs, { stdio: ['pipe', 'pipe', 'pipe'] })
+    let stdout = ''
+    let stderr = ''
+    let settled = false
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      child.kill('SIGTERM')
+      resolve({ ok: false, stdout: '', error: 'timeout' })
+    }, timeoutMs)
+
+    child.stdout.on('data', (chunk) => {
+      stdout += String(chunk)
+    })
+    child.stderr.on('data', (chunk) => {
+      stderr += String(chunk)
+    })
+    child.on('error', (err) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve({ ok: false, stdout: '', error: err.message })
+    })
+    child.on('close', (code) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      if (code === 0 && stdout.trim()) {
+        resolve({ ok: true, stdout: stdout.trim() })
+      } else {
+        resolve({ ok: false, stdout: '', error: stderr.trim() || `exit ${code}` })
+      }
+    })
+    child.stdin.write(script)
+    child.stdin.end()
+  })
+}
+
+interface RawParentEntry {
+  orcaSessionId: string
+  agent: string
+  title: string
+  workspaceId: string | null
+  updatedAt: number
+  resumableSessionId: string | null
+  turnCount: number
+  messageCount: number
+  snippet: string
+  chainIds: string[]
+}
+
+interface RawSearchEntry {
+  rowId: number
+  agent: string
+  sessionId: string
+  filePath: string
+  title: string
+  cwd: string | null
+  branch: string | null
+  createdAt: string | null
+  updatedAt: string | null
+  messageCount: number
+  turnCount: number
+  resumeCommand: string
+  contentHash: string
+  contentHashCount: number
+  snippet: string
+}
+
+export interface HostStoreLoadResult {
+  ok: boolean
+  sessions: SessionRecord[]
+  nativeIdToParent: Map<string, SessionRecord>
+  excludedSessionIds: Set<string>
+  excludedWorkspaceIds: Set<string>
+}
+
+function parseTimestampMs(raw: string | number | null | undefined): number {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw
+  if (typeof raw === 'string' && raw.trim()) {
+    const parsed = Date.parse(raw)
+    if (Number.isFinite(parsed)) return parsed
+  }
+  return 0
+}
+
+export async function loadCompleteSessionsFromHostStore(
+  host: HostInfo,
+  workspaces: WorkspaceSnapshot[],
+  extraExcludedSessionIds?: ReadonlySet<string>,
+  extraExcludedWorkspaceIds?: ReadonlySet<string>,
+): Promise<HostStoreLoadResult> {
+  const emptyExcludedSessions = new Set<string>(extraExcludedSessionIds)
+  const emptyExcludedWorkspaces = new Set<string>(extraExcludedWorkspaceIds)
+
+  const sshAlias = host.kind === 'local' ? null : resolveSshAliasForHost(host.label)
+  if (host.kind !== 'local' && !sshAlias) {
+    return {
+      ok: false,
+      sessions: [],
+      nativeIdToParent: new Map(),
+      excludedSessionIds: emptyExcludedSessions,
+      excludedWorkspaceIds: emptyExcludedWorkspaces,
+    }
+  }
+
+  const baseArg = host.kind === 'local' ? resolveLocalOrcaDataDir() : ''
+  const run = await runPythonScript(PY_LIST_SESSIONS_SCRIPT, [baseArg], sshAlias, 10000)
+  if (!run.ok) {
+    return {
+      ok: false,
+      sessions: [],
+      nativeIdToParent: new Map(),
+      excludedSessionIds: emptyExcludedSessions,
+      excludedWorkspaceIds: emptyExcludedWorkspaces,
+    }
+  }
+
+  let payload: {
+    ok?: boolean
+    parents?: RawParentEntry[]
+    chainMap?: Record<string, string>
+    searchRows?: RawSearchEntry[]
+    excludedWorkspaces?: string[]
+    excludedSessionIds?: string[]
+  }
+  try {
+    payload = JSON.parse(run.stdout)
+  } catch {
+    return {
+      ok: false,
+      sessions: [],
+      nativeIdToParent: new Map(),
+      excludedSessionIds: emptyExcludedSessions,
+      excludedWorkspaceIds: emptyExcludedWorkspaces,
+    }
+  }
+  if (!payload?.ok) {
+    return {
+      ok: false,
+      sessions: [],
+      nativeIdToParent: new Map(),
+      excludedSessionIds: emptyExcludedSessions,
+      excludedWorkspaceIds: emptyExcludedWorkspaces,
+    }
+  }
+
+  const excludedSessionIds = new Set<string>(extraExcludedSessionIds)
+  for (const id of payload.excludedSessionIds ?? []) {
+    if (typeof id === 'string' && id) excludedSessionIds.add(id)
+  }
+  const excludedWorkspaceIds = new Set<string>(extraExcludedWorkspaceIds)
+  for (const wsId of payload.excludedWorkspaces ?? []) {
+    if (typeof wsId === 'string' && wsId) excludedWorkspaceIds.add(wsId)
+  }
+
+  const parentsById = new Map<string, RawParentEntry>()
+  for (const p of payload.parents ?? []) {
+    if (!p?.orcaSessionId) continue
+    if (
+      isExcludedSessionSource({
+        sessionId: p.orcaSessionId,
+        orcaSessionId: p.orcaSessionId,
+        workspaceId: p.workspaceId,
+        excludedSessionIds,
+        excludedWorkspaceIds,
+      })
+    ) {
+      excludedSessionIds.add(p.orcaSessionId)
+      if (p.resumableSessionId) excludedSessionIds.add(p.resumableSessionId)
+      for (const cid of p.chainIds ?? []) excludedSessionIds.add(cid)
+      continue
+    }
+    parentsById.set(p.orcaSessionId, p)
+  }
+  const chainMap = payload.chainMap ?? {}
+
+  const kept = new Map<string, SessionRecord>()
+  const contentHashToKey = new Map<string, string>()
+  const nativeIdToParent = new Map<string, SessionRecord>()
+
+  // 1. Ingest all search-indexed sessions (Orca chats + standalone CLI sessions)
+  for (const row of payload.searchRows ?? []) {
+    if (!row?.sessionId) continue
+    const journalRefIdx = (row.filePath || '').indexOf('#orca-journal:')
+    const journalSessionId =
+      journalRefIdx >= 0 ? row.filePath.slice(journalRefIdx + '#orca-journal:'.length) : null
+
+    const parentOrcaId = chainMap[row.sessionId] || (journalSessionId ? chainMap[journalSessionId] : null) || null
+    const parent = parentOrcaId ? parentsById.get(parentOrcaId) ?? null : null
+    const effectiveId = parent ? parent.orcaSessionId : row.sessionId
+
+    const msgCount = Math.max(row.messageCount || 0, parent?.messageCount || 0)
+    const matchedWs = resolveDesktopWorkspaceId(
+      workspaces,
+      host.key,
+      parent?.workspaceId ?? null,
+      null,
+      row.cwd,
+    )
+    const wsId = matchedWs?.id ?? parent?.workspaceId ?? null
+
+    if (
+      isExcludedSessionSource({
+        sessionId: row.sessionId,
+        orcaSessionId: journalSessionId || effectiveId,
+        workspaceId: wsId,
+        cwd: row.cwd ?? matchedWs?.path ?? null,
+        filePath: row.filePath,
+        messageCount: msgCount,
+        excludedSessionIds,
+        excludedWorkspaceIds,
+      })
+    ) {
+      continue
+    }
+
+    const agent = (row.agent || 'agent').toLowerCase()
+    const effectiveTitle = cleanTitle(
+      parent?.title && parent.title.toLowerCase() !== 'home' ? parent.title : row.title,
+      `${agent} 会话`,
+    )
+    const turnCount =
+      Math.max(row.turnCount || 0, parent?.turnCount || 0) ||
+      (msgCount > 0 ? Math.max(1, Math.ceil(msgCount / 2)) : 0)
+
+    const updatedAt = Math.max(parseTimestampMs(row.updatedAt), parent?.updatedAt || 0)
+    const resumableId = parent?.resumableSessionId || row.sessionId
+
+    let groupKey = buildFavoriteId(host.key, agent, effectiveId)
+    if (row.contentHash && row.contentHashCount >= 2) {
+      const hashKey = `${host.key}::${agent}::${row.contentHash}`
+      const existingKey = contentHashToKey.get(hashKey)
+      if (existingKey) {
+        groupKey = existingKey
+      } else {
+        contentHashToKey.set(hashKey, groupKey)
+      }
+    }
+
+    const candidate: SessionRecord = {
+      favoriteId: groupKey,
+      hostKey: host.key,
+      hostLabel: host.label,
+      envSelector: host.envSelector,
+      sessionId: effectiveId,
+      orcaSessionId: parent ? parent.orcaSessionId : null,
+      resumableSessionId: resumableId,
+      resumeCommand: row.resumeCommand || null,
+      chainIds: parent?.chainIds,
+      terminalId: null,
+      sourceKind: 'history',
+      agent,
+      title: effectiveTitle,
+      workspaceId: wsId,
+      workspaceName:
+        matchedWs?.name ?? (row.cwd ? row.cwd.split('/').filter(Boolean).pop() ?? null : null),
+      cwd: row.cwd ?? matchedWs?.path ?? null,
+      branch: row.branch ?? matchedWs?.branch ?? null,
+      snippet: cleanSnippet(row.snippet || parent?.snippet),
+      state: 'history',
+      running: false,
+      messageCount: msgCount,
+      turnCount,
+      updatedAt,
+    }
+
+    const prev = kept.get(groupKey)
+    if (!prev) {
+      kept.set(groupKey, candidate)
+    } else {
+      const prevMsgs = prev.messageCount ?? 0
+      const candMsgs = candidate.messageCount ?? 0
+      const preferCandidate =
+        candMsgs > prevMsgs ||
+        (candMsgs === prevMsgs && candidate.updatedAt > prev.updatedAt) ||
+        (!prev.orcaSessionId && Boolean(candidate.orcaSessionId))
+      const primary = preferCandidate ? candidate : prev
+      const secondary = preferCandidate ? prev : candidate
+      kept.set(groupKey, {
+        ...primary,
+        orcaSessionId: primary.orcaSessionId ?? secondary.orcaSessionId,
+        resumableSessionId:
+          primary.updatedAt >= secondary.updatedAt
+            ? primary.resumableSessionId ?? secondary.resumableSessionId
+            : secondary.resumableSessionId ?? primary.resumableSessionId,
+        resumeCommand: primary.resumeCommand || secondary.resumeCommand || null,
+        workspaceId: primary.workspaceId ?? secondary.workspaceId,
+        workspaceName: primary.workspaceName ?? secondary.workspaceName,
+        cwd: primary.cwd ?? secondary.cwd,
+        branch: primary.branch ?? secondary.branch,
+        snippet: primary.snippet ?? secondary.snippet,
+        messageCount: Math.max(prevMsgs, candMsgs),
+        turnCount: Math.max(prev.turnCount ?? 0, candidate.turnCount ?? 0) || null,
+        updatedAt: Math.max(prev.updatedAt, candidate.updatedAt),
+      })
+    }
+  }
+
+  // 2. Also include non-empty complete Orca domain conversations not yet indexed in session-search.sqlite
+  for (const parent of parentsById.values()) {
+    if (parent.messageCount <= 0) continue
+    const groupKey = buildFavoriteId(host.key, parent.agent, parent.orcaSessionId)
+    if (kept.has(groupKey)) continue
+
+    const matchedWs = resolveDesktopWorkspaceId(
+      workspaces,
+      host.key,
+      parent.workspaceId,
+      null,
+      null,
+    )
+    const wsId = matchedWs?.id ?? parent.workspaceId ?? null
+    if (
+      isExcludedSessionSource({
+        sessionId: parent.orcaSessionId,
+        orcaSessionId: parent.orcaSessionId,
+        workspaceId: wsId,
+        cwd: matchedWs?.path ?? null,
+        messageCount: parent.messageCount,
+        excludedSessionIds,
+        excludedWorkspaceIds,
+      })
+    ) {
+      continue
+    }
+
+    const title = cleanTitle(parent.title || matchedWs?.name, `${parent.agent} 会话`)
+    kept.set(groupKey, {
+      favoriteId: groupKey,
+      hostKey: host.key,
+      hostLabel: host.label,
+      envSelector: host.envSelector,
+      sessionId: parent.orcaSessionId,
+      orcaSessionId: parent.orcaSessionId,
+      resumableSessionId: parent.resumableSessionId,
+      resumeCommand: null,
+      chainIds: parent.chainIds,
+      terminalId: null,
+      sourceKind: 'history',
+      agent: parent.agent,
+      title,
+      workspaceId: wsId,
+      workspaceName: matchedWs?.name ?? null,
+      cwd: matchedWs?.path ?? null,
+      branch: matchedWs?.branch ?? null,
+      snippet: cleanSnippet(parent.snippet),
+      state: 'history',
+      running: false,
+      messageCount: parent.messageCount,
+      turnCount: parent.turnCount || Math.max(1, Math.ceil(parent.messageCount / 2)),
+      updatedAt: parent.updatedAt,
+    })
+  }
+
+  // Build nativeId -> final complete SessionRecord lookup
+  for (const session of kept.values()) {
+    nativeIdToParent.set(session.sessionId, session)
+    if (session.orcaSessionId) nativeIdToParent.set(session.orcaSessionId, session)
+    if (session.resumableSessionId) nativeIdToParent.set(session.resumableSessionId, session)
+    for (const cid of session.chainIds ?? []) {
+      nativeIdToParent.set(cid, session)
+    }
+  }
+  for (const [nativeId, parentOrcaId] of Object.entries(chainMap)) {
+    const parent = parentsById.get(parentOrcaId)
+    if (!parent) continue
+    const finalSession = kept.get(buildFavoriteId(host.key, parent.agent, parent.orcaSessionId))
+    if (finalSession) nativeIdToParent.set(nativeId, finalSession)
+  }
+
+  const sessions = [...kept.values()].sort((a, b) => b.updatedAt - a.updatedAt)
+  return { ok: true, sessions, nativeIdToParent, excludedSessionIds, excludedWorkspaceIds }
+}
+
+export async function readFullTranscriptFromHostStore(
+  host: HostInfo,
+  orcaSessionId: string | null | undefined,
+  nativeSessionId: string | null | undefined,
+): Promise<{
+  ok: boolean
+  messages: TranscriptMessage[]
+  resumeCommand: string | null
+  cwd: string | null
+  branch: string | null
+}> {
+  const sshAlias = host.kind === 'local' ? null : resolveSshAliasForHost(host.label)
+  if (host.kind !== 'local' && !sshAlias) {
+    return { ok: false, messages: [], resumeCommand: null, cwd: null, branch: null }
+  }
+  const baseArg = host.kind === 'local' ? resolveLocalOrcaDataDir() : ''
+  const run = await runPythonScript(
+    PY_READ_TRANSCRIPT_SCRIPT,
+    [orcaSessionId || '', nativeSessionId || '', baseArg],
+    sshAlias,
+    8000,
+  )
+  if (!run.ok) {
+    return { ok: false, messages: [], resumeCommand: null, cwd: null, branch: null }
+  }
+  try {
+    const parsed = JSON.parse(run.stdout)
+    const messages: TranscriptMessage[] = Array.isArray(parsed?.messages)
+      ? parsed.messages.filter(
+          (m: any) =>
+            (m?.role === 'user' || m?.role === 'assistant') &&
+            typeof m?.text === 'string' &&
+            m.text.trim().length > 0,
+        )
+      : []
+    return {
+      ok: true,
+      messages,
+      resumeCommand:
+        typeof parsed?.resumeCommand === 'string' && parsed.resumeCommand.trim()
+          ? parsed.resumeCommand.trim()
+          : null,
+      cwd: typeof parsed?.cwd === 'string' ? parsed.cwd : null,
+      branch: typeof parsed?.branch === 'string' ? parsed.branch : null,
+    }
+  } catch {
+    return { ok: false, messages: [], resumeCommand: null, cwd: null, branch: null }
+  }
+}
+
+export { execFile }

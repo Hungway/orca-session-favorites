@@ -2,9 +2,9 @@ import { basename, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { OrcaWorkerApi } from 'orca/worker'
 import {
-  loadLocalCompleteConversations,
-  readLocalJournalTranscript,
-} from './local-journal.ts'
+  loadCompleteSessionsFromHostStore,
+  readFullTranscriptFromHostStore,
+} from './session-store.ts'
 import {
   buildCliWorktreeSelector,
   buildFavoriteId,
@@ -15,6 +15,8 @@ import {
   collapseSearchHits,
   deduplicateSessions,
   formatStatusBarText,
+  isBotSessionPath,
+  isExcludedSessionSource,
   mergeCompleteAndCliSessions,
   normalizeHostKeyFromWorkspaceHostId,
   parseStoredFavorites,
@@ -26,6 +28,7 @@ import {
   workspaceHostMatchesHostKey,
 } from './model.ts'
 import {
+  fetchAutomationExcludedIds,
   fetchHostsFromCli,
   fetchIndexSessionCount,
   fetchInstalledAgentsForHost,
@@ -82,6 +85,8 @@ export default function activate(orca: OrcaWorkerApi) {
   let liveSessions: SessionRecord[] = []
   let historySessions: SessionRecord[] = []
   let nativeIdToParent = new Map<string, SessionRecord>()
+  let excludedSessionIds = new Set<string>()
+  let excludedWorkspaceIds = new Set<string>()
   let activeHostKey = 'local'
   let activeWorkspaceId: string | null = null
   let activeWorkspaceName: string | null = null
@@ -135,6 +140,7 @@ export default function activate(orca: OrcaWorkerApi) {
       sessionId: s.sessionId,
       orcaSessionId: s.orcaSessionId,
       resumableSessionId: s.resumableSessionId ?? null,
+      resumeCommand: s.resumeCommand ?? null,
       terminalId: s.terminalId,
       sourceKind: s.sourceKind,
       agent: s.agent,
@@ -155,7 +161,9 @@ export default function activate(orca: OrcaWorkerApi) {
   function currentSnapshot(): PanelStateSnapshot {
     return {
       hosts,
-      workspaces,
+      workspaces: workspaces.filter(
+        (w) => !excludedWorkspaceIds.has(w.id) && !isBotSessionPath(w.path, null),
+      ),
       activeHostKey,
       activeWorkspaceId,
       activeWorkspaceName,
@@ -248,20 +256,61 @@ export default function activate(orca: OrcaWorkerApi) {
         hosts = cliHosts
         await updateActiveWorkspaceContext(ctx)
 
-        // Fetch live sessions + index counts + installed agents per host, plus complete local conversations & standalone CLI history
-        const localHost = hosts.find((h) => h.key === 'local') ?? hosts[0]
-        const [perHostLive, perHostIndexCounts, perHostInstalled, localJournalRes, localHistoryRes] =
-          await Promise.all([
-            Promise.all(hosts.map((h) => fetchLiveSessionsForHost(h, workspaces))),
-            Promise.all(hosts.map((h) => fetchIndexSessionCount(h))),
-            Promise.all(hosts.map((h) => fetchInstalledAgentsForHost(h))),
-            loadLocalCompleteConversations(localHost, workspaces),
-            orca.host.has('agent.listSessions')
-              ? orca.host.call('agent.listSessions', { limit: 200 }).catch(() => null)
-              : Promise.resolve(null),
-          ])
+        // Seed workspace-level Bot exclusions from workspace paths (`~/.orca/bots/...`)
+        const baseExcludedWorkspaces = new Set<string>()
+        for (const ws of workspaces) {
+          if (isBotSessionPath(ws.path, null)) {
+            baseExcludedWorkspaces.add(ws.id)
+          }
+        }
 
-        nativeIdToParent = localJournalRes.nativeIdToParent
+        // Fetch automation exclusions, live sessions, index counts, installed agents, and complete stores per host in parallel
+        const localHost = hosts.find((h) => h.key === 'local') ?? hosts[0]
+        const [
+          perHostAutoExcl,
+          perHostLive,
+          perHostIndexCounts,
+          perHostInstalled,
+          perHostStore,
+          localHistoryRes,
+        ] = await Promise.all([
+          Promise.all(hosts.map((h) => fetchAutomationExcludedIds(h))),
+          Promise.all(hosts.map((h) => fetchLiveSessionsForHost(h, workspaces, undefined, baseExcludedWorkspaces))),
+          Promise.all(hosts.map((h) => fetchIndexSessionCount(h))),
+          Promise.all(hosts.map((h) => fetchInstalledAgentsForHost(h))),
+          Promise.all(
+            hosts.map((h) =>
+              loadCompleteSessionsFromHostStore(h, workspaces, undefined, baseExcludedWorkspaces),
+            ),
+          ),
+          orca.host.has('agent.listSessions')
+            ? orca.host.call('agent.listSessions', { limit: 200 }).catch(() => null)
+            : Promise.resolve(null),
+        ])
+
+        // Combine all structural Bot & automation exclusions across hosts
+        const nextExcludedSessions = new Set<string>()
+        const nextExcludedWorkspaces = new Set<string>(baseExcludedWorkspaces)
+        for (const autoEx of perHostAutoExcl) {
+          for (const sid of autoEx.sessionIds) nextExcludedSessions.add(sid)
+          for (const wsId of autoEx.workspaceIds) nextExcludedWorkspaces.add(wsId)
+        }
+        for (const storeRes of perHostStore) {
+          for (const sid of storeRes.excludedSessionIds) nextExcludedSessions.add(sid)
+          for (const wsId of storeRes.excludedWorkspaceIds) nextExcludedWorkspaces.add(wsId)
+        }
+        excludedSessionIds = nextExcludedSessions
+        excludedWorkspaceIds = nextExcludedWorkspaces
+
+        // Merge per-host nativeId -> parent complete session map (scoped by hostKey::id and raw id)
+        const combinedNativeMap = new Map<string, SessionRecord>()
+        for (const res of perHostStore) {
+          for (const [k, v] of res.nativeIdToParent.entries()) {
+            combinedNativeMap.set(`${v.hostKey}::${k}`, v)
+            if (v.hostKey === 'local') combinedNativeMap.set(k, v)
+          }
+        }
+        nativeIdToParent = combinedNativeMap
 
         hosts = hosts.map((h, i) => ({
           ...h,
@@ -273,19 +322,31 @@ export default function activate(orca: OrcaWorkerApi) {
               : h.installedAgents ?? [],
         }))
 
-        const allLive = perHostLive.flatMap((r) => r.sessions)
-        // Enrich local live sessions with full turn/message counts & latest resumable nativeId from local journal
+        const allStoreSessions = perHostStore.flatMap((r) => r.sessions)
+        const allLive = perHostLive.flatMap((r) => r.sessions).filter(
+          (s) =>
+            !isExcludedSessionSource({
+              sessionId: s.sessionId,
+              orcaSessionId: s.orcaSessionId,
+              workspaceId: s.workspaceId,
+              cwd: s.cwd,
+              excludedSessionIds,
+              excludedWorkspaceIds,
+            }),
+        )
+        // Enrich live sessions across ALL hosts with full turn/message counts & latest resumable nativeId
         liveSessions = deduplicateSessions(
           allLive.map((s) => {
             const parent =
-              s.hostKey === 'local'
-                ? nativeIdToParent.get(s.sessionId) ??
-                  (s.orcaSessionId ? nativeIdToParent.get(s.orcaSessionId) : undefined)
-                : undefined
+              nativeIdToParent.get(`${s.hostKey}::${s.sessionId}`) ??
+              (s.orcaSessionId
+                ? nativeIdToParent.get(`${s.hostKey}::${s.orcaSessionId}`)
+                : undefined)
             if (!parent) return s
             return {
               ...s,
               resumableSessionId: parent.resumableSessionId ?? s.resumableSessionId ?? null,
+              resumeCommand: parent.resumeCommand ?? s.resumeCommand ?? null,
               chainIds: parent.chainIds,
               messageCount: parent.messageCount ?? s.messageCount,
               turnCount: parent.turnCount ?? s.turnCount ?? null,
@@ -298,6 +359,7 @@ export default function activate(orca: OrcaWorkerApi) {
         for (const s of localHistoryRes?.sessions ?? []) {
           const agent = (s.agent || 'agent').toLowerCase()
           const ws = s.workspaceId ? wsById.get(s.workspaceId) : null
+          const cwd = ws?.path ?? null
           cliHistory.push({
             favoriteId: buildFavoriteId(localHost.key, agent, s.sessionId),
             hostKey: localHost.key,
@@ -306,13 +368,14 @@ export default function activate(orca: OrcaWorkerApi) {
             sessionId: s.sessionId,
             orcaSessionId: null,
             resumableSessionId: s.sessionId,
+            resumeCommand: null,
             terminalId: null,
             sourceKind: 'history',
             agent,
             title: cleanTitle(s.title, `${agent} 会话`),
             workspaceId: s.workspaceId ?? null,
             workspaceName: ws?.name ?? null,
-            cwd: ws?.path ?? null,
+            cwd,
             branch: s.branch ?? ws?.branch ?? null,
             snippet: null,
             state: s.running ? 'done' : 'history',
@@ -323,12 +386,14 @@ export default function activate(orca: OrcaWorkerApi) {
           })
         }
 
-        // Complete conversations = local complete Orca chats + standalone CLI history (excluding split fragments) + live sessions across all hosts
+        // Complete conversations across ALL hosts, strictly excluding Bot/automation/temp-probe sources
         historySessions = mergeCompleteAndCliSessions(
-          localJournalRes.sessions,
+          allStoreSessions,
           cliHistory,
           liveSessions,
           nativeIdToParent,
+          excludedSessionIds,
+          excludedWorkspaceIds,
         )
 
         // Keep favorite metadata (terminal handles, latest resumableSessionId, workspace names, counts) fresh
@@ -422,10 +487,10 @@ export default function activate(orca: OrcaWorkerApi) {
     // 3. Resume historical (or explicitly requested) session via official agent.resume + terminal.focus
     // Always use the LATEST resumable provider nativeId so multi-turn sessions resume at the latest turn, not a split fragment.
     const parentRecord =
-      target.hostKey === 'local'
-        ? nativeIdToParent.get(target.sessionId) ??
-          (target.orcaSessionId ? nativeIdToParent.get(target.orcaSessionId) : undefined)
-        : undefined
+      nativeIdToParent.get(`${target.hostKey}::${target.sessionId}`) ??
+      (target.orcaSessionId
+        ? nativeIdToParent.get(`${target.hostKey}::${target.orcaSessionId}`)
+        : undefined)
     const resumeId =
       (target as any).resumableSessionId ||
       parentRecord?.resumableSessionId ||
@@ -489,19 +554,23 @@ export default function activate(orca: OrcaWorkerApi) {
     sessionId: string
     orcaSessionId?: string | null
     resumableSessionId?: string | null
+    resumeCommand?: string | null
     agent: string
     cwd?: string | null
     branch?: string | null
     snippet?: string | null
   }): Promise<SessionPreviewResult> {
     const parentRecord =
-      target.hostKey === 'local'
-        ? nativeIdToParent.get(target.sessionId) ??
-          (target.orcaSessionId ? nativeIdToParent.get(target.orcaSessionId) : undefined)
-        : undefined
+      nativeIdToParent.get(`${target.hostKey}::${target.sessionId}`) ??
+      (target.orcaSessionId
+        ? nativeIdToParent.get(`${target.hostKey}::${target.orcaSessionId}`)
+        : undefined)
     const effectiveResumeId =
       target.resumableSessionId || parentRecord?.resumableSessionId || target.sessionId
-    const resumeCommand = buildResumeCommand(target.agent, effectiveResumeId, target.cwd)
+    const fallbackResumeCommand =
+      target.resumeCommand ||
+      parentRecord?.resumeCommand ||
+      buildResumeCommand(target.agent, effectiveResumeId, target.cwd)
     const host = hosts.find((h) => h.key === target.hostKey)
     const envSelector = target.envSelector ?? host?.envSelector ?? null
 
@@ -513,26 +582,26 @@ export default function activate(orca: OrcaWorkerApi) {
     )
     const readId = target.orcaSessionId || parentRecord?.orcaSessionId || liveMatch?.orcaSessionId || null
 
-    // 1. Prefer complete local journal transcript for local Orca conversations (covers closed multi-turn chats too!)
-    if (readId && target.hostKey === 'local') {
-      const localMsgs = await readLocalJournalTranscript(readId)
-      if (localMsgs.length > 0) {
+    // 1. Read complete multi-turn transcript from host store (works on local and remote hosts, including closed standalone CLI sessions)
+    if (host) {
+      const storeRes = await readFullTranscriptFromHostStore(host, readId, effectiveResumeId)
+      if (storeRes.ok && storeRes.messages.length > 0) {
         const preview =
-          localMsgs.length > 6
-            ? [localMsgs[0], ...localMsgs.slice(-5)]
-            : localMsgs
+          storeRes.messages.length > 6
+            ? [storeRes.messages[0], ...storeRes.messages.slice(-5)]
+            : storeRes.messages
         return {
           ok: true,
           messages: preview,
-          resumeCommand,
-          cwd: target.cwd ?? parentRecord?.cwd ?? liveMatch?.cwd ?? null,
-          branch: target.branch ?? parentRecord?.branch ?? liveMatch?.branch ?? null,
+          resumeCommand: storeRes.resumeCommand || fallbackResumeCommand,
+          cwd: storeRes.cwd ?? target.cwd ?? parentRecord?.cwd ?? liveMatch?.cwd ?? null,
+          branch: storeRes.branch ?? target.branch ?? parentRecord?.branch ?? liveMatch?.branch ?? null,
           sessionId: effectiveResumeId,
         }
       }
     }
 
-    // 2. Live CLI `orca agent read` (works on BOTH local and remote hosts!)
+    // 2. Fallback to live `orca agent read`
     if (readId) {
       const readRes = await readAgentTranscriptViaCli(readId, envSelector)
       if (readRes.ok && readRes.messages.length > 0) {
@@ -543,7 +612,7 @@ export default function activate(orca: OrcaWorkerApi) {
         return {
           ok: true,
           messages: preview,
-          resumeCommand,
+          resumeCommand: fallbackResumeCommand,
           cwd: target.cwd ?? liveMatch?.cwd ?? null,
           branch: target.branch ?? liveMatch?.branch ?? null,
           sessionId: effectiveResumeId,
@@ -558,7 +627,7 @@ export default function activate(orca: OrcaWorkerApi) {
     return {
       ok: true,
       messages: fallbackMessages,
-      resumeCommand,
+      resumeCommand: fallbackResumeCommand,
       cwd: target.cwd ?? null,
       branch: target.branch ?? null,
       sessionId: effectiveResumeId,
@@ -600,13 +669,13 @@ export default function activate(orca: OrcaWorkerApi) {
         workspaces.find((w) => workspaceHostMatchesHostKey(w.hostId, session.hostKey)) ?? null
     }
 
-    // 2. Gather complete multi-turn conversation transcript (from local journal or `orca agent read`)
+    // 2. Gather complete multi-turn conversation transcript (from host store or `orca agent read`)
     let messages: TranscriptMessage[] = []
     const parentRecord =
-      session.hostKey === 'local'
-        ? nativeIdToParent.get(session.sessionId) ??
-          (session.orcaSessionId ? nativeIdToParent.get(session.orcaSessionId) : undefined)
-        : undefined
+      nativeIdToParent.get(`${session.hostKey}::${session.sessionId}`) ??
+      (session.orcaSessionId
+        ? nativeIdToParent.get(`${session.hostKey}::${session.orcaSessionId}`)
+        : undefined)
     const liveMatch = liveSessions.find(
       (s) =>
         s.hostKey === session.hostKey &&
@@ -615,8 +684,11 @@ export default function activate(orca: OrcaWorkerApi) {
     )
     const readId =
       session.orcaSessionId || parentRecord?.orcaSessionId || liveMatch?.orcaSessionId || null
-    if (readId && session.hostKey === 'local') {
-      messages = await readLocalJournalTranscript(readId)
+    const nativeId =
+      (session as any).resumableSessionId || parentRecord?.resumableSessionId || session.sessionId
+    if (host) {
+      const storeRes = await readFullTranscriptFromHostStore(host, readId, nativeId)
+      if (storeRes.ok) messages = storeRes.messages
     }
     if (messages.length === 0 && readId) {
       const readRes = await readAgentTranscriptViaCli(readId, envSelector)
@@ -730,11 +802,23 @@ export default function activate(orca: OrcaWorkerApi) {
     const targetHosts =
       hostKey === 'all' ? hosts : hosts.filter((h) => h.key === hostKey)
     const responses = await Promise.all(
-      targetHosts.map((h) => searchSessionsOnHost(h, query, workspaces, 40)),
+      targetHosts.map((h) =>
+        searchSessionsOnHost(h, query, workspaces, 40, excludedSessionIds, excludedWorkspaceIds),
+      ),
     )
     const merged = collapseSearchHits(
       responses.flatMap((r) => r.sessions),
       nativeIdToParent,
+    ).filter(
+      (s) =>
+        !isExcludedSessionSource({
+          sessionId: s.sessionId,
+          orcaSessionId: s.orcaSessionId,
+          workspaceId: s.workspaceId,
+          cwd: s.cwd,
+          excludedSessionIds,
+          excludedWorkspaceIds,
+        }),
     )
     const firstErr = responses.find((r) => r.error)?.error ?? null
     const out: SearchSessionsResponse = {
