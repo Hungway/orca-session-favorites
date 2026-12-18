@@ -23,6 +23,18 @@
         --cta-bg: #1c1c1a;
         --cta-fg: #ffffff;
         --focus-ring: rgba(28, 28, 26, 0.45);
+        --host-local-bg: #edf4fc;
+        --host-local-border: rgba(30, 78, 140, 0.24);
+        --host-local-fg: #1e4e8c;
+        --host-r0-bg: #fdf1e4;
+        --host-r0-border: rgba(176, 82, 20, 0.28);
+        --host-r0-fg: #9a430e;
+        --host-r1-bg: #eaf7f1;
+        --host-r1-border: rgba(15, 104, 78, 0.25);
+        --host-r1-fg: #0f684e;
+        --host-r2-bg: #f2effc;
+        --host-r2-border: rgba(91, 61, 160, 0.25);
+        --host-r2-fg: #5b3da0;
       }
 
       html.dark {
@@ -44,6 +56,18 @@
         --cta-bg: #ecece8;
         --cta-fg: #161615;
         --focus-ring: rgba(236, 236, 232, 0.5);
+        --host-local-bg: rgba(96, 165, 250, 0.16);
+        --host-local-border: rgba(96, 165, 250, 0.32);
+        --host-local-fg: #93c5fd;
+        --host-r0-bg: rgba(251, 146, 60, 0.16);
+        --host-r0-border: rgba(251, 146, 60, 0.34);
+        --host-r0-fg: #fdba74;
+        --host-r1-bg: rgba(52, 211, 153, 0.15);
+        --host-r1-border: rgba(52, 211, 153, 0.32);
+        --host-r1-fg: #6ee7b7;
+        --host-r2-bg: rgba(167, 139, 250, 0.16);
+        --host-r2-border: rgba(167, 139, 250, 0.32);
+        --host-r2-fg: #c4b5fd;
       }
 
       * {
@@ -505,8 +529,31 @@
       }
 
       .tag-host {
-        color: var(--fg);
-        font-weight: 500;
+        font-weight: 600;
+      }
+
+      .tag-host-local {
+        background: var(--host-local-bg);
+        border-color: var(--host-local-border);
+        color: var(--host-local-fg);
+      }
+
+      .tag-host-r0 {
+        background: var(--host-r0-bg);
+        border-color: var(--host-r0-border);
+        color: var(--host-r0-fg);
+      }
+
+      .tag-host-r1 {
+        background: var(--host-r1-bg);
+        border-color: var(--host-r1-border);
+        color: var(--host-r1-fg);
+      }
+
+      .tag-host-r2 {
+        background: var(--host-r2-bg);
+        border-color: var(--host-r2-border);
+        color: var(--host-r2-fg);
       }
 
       .ws-square {
@@ -1487,6 +1534,13 @@
           )
         }
 
+        function hostTagClass(hostKey) {
+          if (!hostKey || hostKey === 'local') return 'tag-host-local'
+          const remotes = state.hosts.filter((h) => h.key !== 'local')
+          const idx = remotes.findIndex((h) => h.key === hostKey)
+          return 'tag-host-r' + ((idx >= 0 ? idx : 0) % 3)
+        }
+
         function renderCard(cardKey, item, opts) {
           const isFavTab = opts.isFavTab
           const starred = opts.starred
@@ -1535,7 +1589,13 @@
 
           const tags = []
           if (showHostTag) {
-            tags.push('<span class="tag tag-host">' + escapeHtml(item.hostLabel) + '</span>')
+            tags.push(
+              '<span class="tag tag-host ' +
+                hostTagClass(item.hostKey) +
+                '">' +
+                escapeHtml(item.hostLabel) +
+                '</span>',
+            )
           }
           if (item.workspaceName) {
             tags.push(
