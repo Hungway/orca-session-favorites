@@ -1,0 +1,94 @@
+{
+  "manifestVersion": 2,
+  "id": "session-favorites",
+  "name": "会话收藏",
+  "version": "0.1.0",
+  "description": "在 Orca 右侧边栏集中收藏、搜索与跳转各服务器（本机 Mac 与远程 Linux 等）的智能体会话，支持按服务器隔离与快捷键一键收藏。",
+  "author": {
+    "name": "Hungway"
+  },
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.300"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "agent:launch"
+    },
+    {
+      "kind": "history:read"
+    },
+    {
+      "kind": "notifications:show"
+    }
+  ],
+  "contributes": {
+    "statusBarItems": [
+      {
+        "id": "favorites",
+        "text": "收藏",
+        "icon": "star",
+        "tone": "neutral",
+        "alignment": "right",
+        "tooltip": "会话收藏：点击打开收藏面板",
+        "command": "open-panel"
+      }
+    ],
+    "panels": [
+      {
+        "id": "favorites-panel",
+        "title": "会话收藏",
+        "icon": "star",
+        "entry": "panel/index.html",
+        "whenHidden": "keep"
+      }
+    ],
+    "commands": [
+      {
+        "id": "open-panel",
+        "title": "会话收藏：打开收藏面板",
+        "when": "global"
+      },
+      {
+        "id": "favorite-active",
+        "title": "会话收藏：收藏当前工作区活跃会话",
+        "when": "global"
+      },
+      {
+        "id": "refresh-sessions",
+        "title": "会话收藏：刷新全部服务器会话",
+        "when": "global"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "favorite-active",
+        "key": "Mod+Shift+D",
+        "when": "global"
+      }
+    ],
+    "events": [
+      {
+        "on": "workspace.changed"
+      },
+      {
+        "on": "agent.status.changed"
+      }
+    ]
+  }
+}

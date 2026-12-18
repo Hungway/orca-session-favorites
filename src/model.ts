@@ -1,0 +1,780 @@
+import type {
+  FavoriteItem,
+  HostInfo,
+  SessionRecord,
+  SessionSourceKind,
+  TranscriptMessage,
+  WorkspaceSnapshot,
+} from './types.ts'
+
+export const SUPPORTED_RESUME_AGENTS = new Set([
+  'claude',
+  'codebuddy',
+  'codex',
+  'qoder',
+  'qoder-cn',
+  'qwen-code',
+  'gemini',
+  'antigravity',
+  'opencode',
+  'opencode2',
+  'pi',
+  'mimo-code',
+  'droid',
+  'grok',
+  'devin',
+  'omp',
+  'prime-agent',
+  'copilot',
+  'cursor',
+  'kimi',
+  'muse',
+  'zcode',
+  'dsh',
+  'jcode',
+  'kiro',
+  'hermes',
+])
+
+export function buildFavoriteId(hostKey: string, agent: string, sessionId: string): string {
+  return `${hostKey}::${agent.toLowerCase()}::${sessionId}`
+}
+
+export function normalizeHostKeyFromWorkspaceHostId(
+  workspaceHostId: string | null | undefined,
+): string {
+  if (!workspaceHostId || workspaceHostId === 'local') return 'local'
+  if (workspaceHostId.startsWith('runtime:')) {
+    return `env:${workspaceHostId.slice('runtime:'.length)}`
+  }
+  if (workspaceHostId.startsWith('ssh:')) {
+    return `ssh:${workspaceHostId.slice('ssh:'.length)}`
+  }
+  return workspaceHostId
+}
+
+export function workspaceHostMatchesHostKey(
+  workspaceHostId: string | null | undefined,
+  hostKey: string,
+): boolean {
+  return normalizeHostKeyFromWorkspaceHostId(workspaceHostId) === hostKey
+}
+
+export interface RawCliHost {
+  kind: string
+  name?: string
+  id: string
+  selector?: string
+  machineName?: string
+  platform?: string
+  connected?: boolean
+}
+
+export function normalizeHosts(rawHosts: RawCliHost[]): HostInfo[] {
+  const result: HostInfo[] = []
+  const seen = new Set<string>()
+
+  for (const h of rawHosts) {
+    if (h.kind === 'local') {
+      const key = 'local'
+      if (seen.has(key)) continue
+      seen.add(key)
+      const isMac = h.platform === 'darwin'
+      result.push({
+        key,
+        label: isMac ? '本机 Mac' : '本机',
+        detail: h.machineName || null,
+        kind: 'local',
+        envSelector: null,
+        workspaceHostId: 'local',
+        online: true,
+        indexedSessionCount: null,
+      })
+    } else if (h.kind === 'environment') {
+      const key = `env:${h.id}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      const label = (h.name || h.id).trim()
+      result.push({
+        key,
+        label,
+        detail: `远程环境 · ${label}`,
+        kind: 'environment',
+        envSelector: label,
+        workspaceHostId: `runtime:${h.id}`,
+        online: true,
+        indexedSessionCount: null,
+      })
+    } else if (h.kind === 'ssh' && h.connected === true) {
+      const key = `ssh:${h.id}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      const label = (h.name || h.id).trim()
+      result.push({
+        key,
+        label,
+        detail: `SSH · ${label}`,
+        kind: 'ssh',
+        envSelector: null,
+        workspaceHostId: `ssh:${h.id}`,
+        online: true,
+        indexedSessionCount: null,
+      })
+    }
+  }
+
+  if (!seen.has('local')) {
+    result.unshift({
+      key: 'local',
+      label: process.platform === 'darwin' ? '本机 Mac' : '本机',
+      detail: null,
+      kind: 'local',
+      envSelector: null,
+      workspaceHostId: 'local',
+      online: true,
+      indexedSessionCount: null,
+    })
+  }
+
+  return result
+}
+
+export function cleanTitle(raw: string | null | undefined, fallback = '未命名会话'): string {
+  const s = (raw ?? '').replace(/\s+/g, ' ').trim()
+  return s.length > 0 ? s.slice(0, 160) : fallback
+}
+
+export function cleanSnippet(raw: string | null | undefined): string | null {
+  const s = (raw ?? '').replace(/\s+/g, ' ').trim()
+  return s.length > 0 ? s.slice(0, 220) : null
+}
+
+function extractIdTail(id: string | null | undefined): string | null {
+  if (!id) return null
+  const idx = id.lastIndexOf(':')
+  const tail = idx >= 0 ? id.slice(idx + 1) : id
+  return tail.length >= 8 ? tail : null
+}
+
+export function resolveDesktopWorkspaceId(
+  workspaces: WorkspaceSnapshot[],
+  hostKey: string,
+  rawWorkspaceId: string | null | undefined,
+  workspaceName: string | null | undefined,
+  cwd: string | null | undefined,
+): WorkspaceSnapshot | null {
+  const hostWorkspaces = workspaces.filter((w) => workspaceHostMatchesHostKey(w.hostId, hostKey))
+  if (hostWorkspaces.length === 0) return null
+
+  if (rawWorkspaceId) {
+    const exact = hostWorkspaces.find((w) => w.id === rawWorkspaceId)
+    if (exact) return exact
+    const tail = extractIdTail(rawWorkspaceId)
+    if (tail) {
+      const byTail = hostWorkspaces.find((w) => w.id.includes(tail))
+      if (byTail) return byTail
+    }
+  }
+
+  if (cwd) {
+    const normalizedCwd = cwd.replace(/\/+$/, '')
+    const exactPath = hostWorkspaces.find((w) => w.path.replace(/\/+$/, '') === normalizedCwd)
+    if (exactPath) return exactPath
+    // Longest prefix match (e.g. session inside a subdir of a workspace)
+    let best: WorkspaceSnapshot | null = null
+    for (const w of hostWorkspaces) {
+      const wp = w.path.replace(/\/+$/, '')
+      if (wp && normalizedCwd.startsWith(wp + '/')) {
+        if (!best || wp.length > best.path.length) best = w
+      }
+    }
+    if (best) return best
+  }
+
+  if (workspaceName) {
+    const byName = hostWorkspaces.find(
+      (w) => w.name.toLowerCase() === workspaceName.trim().toLowerCase(),
+    )
+    if (byName) return byName
+  }
+
+  return null
+}
+
+export interface RawCliTerminal {
+  handle: string
+  worktreeId?: string | null
+  title?: string | null
+  agentIdentity?: string | null
+  verdict?: string | null
+}
+
+export function matchTerminalHandle(
+  terminals: RawCliTerminal[],
+  worktreeId: string | null | undefined,
+  title: string | null | undefined,
+  agent: string | null | undefined,
+): string | null {
+  const live = terminals.filter((t) => t.handle && t.verdict !== 'exited')
+  if (live.length === 0) return null
+
+  const normTitle = cleanTitle(title, '').toLowerCase()
+  const normAgent = (agent ?? '').toLowerCase()
+
+  const candidates = worktreeId ? live.filter((t) => t.worktreeId === worktreeId) : live
+  const pool = candidates.length > 0 ? candidates : live
+
+  if (normTitle) {
+    const exact = pool.find(
+      (t) =>
+        cleanTitle(t.title, '').toLowerCase() === normTitle &&
+        (!normAgent || !t.agentIdentity || t.agentIdentity.toLowerCase() === normAgent),
+    )
+    if (exact) return exact.handle
+
+    const partial = pool.find((t) => {
+      const tt = cleanTitle(t.title, '').toLowerCase()
+      return (
+        tt.length >= 4 &&
+        (tt.includes(normTitle) || normTitle.includes(tt)) &&
+        (!normAgent || !t.agentIdentity || t.agentIdentity.toLowerCase() === normAgent)
+      )
+    })
+    if (partial) return partial.handle
+  }
+
+  return null
+}
+
+export function parseStoredFavorites(raw: unknown): FavoriteItem[] {
+  if (!Array.isArray(raw)) return []
+  const items: FavoriteItem[] = []
+  const seen = new Set<string>()
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue
+    const e = entry as Record<string, unknown>
+    const hostKey = typeof e.hostKey === 'string' && e.hostKey ? e.hostKey : null
+    const sessionId = typeof e.sessionId === 'string' && e.sessionId ? e.sessionId : null
+    const agent = typeof e.agent === 'string' && e.agent ? e.agent : 'agent'
+    if (!hostKey || !sessionId) continue
+    const id =
+      typeof e.id === 'string' && e.id ? e.id : buildFavoriteId(hostKey, agent, sessionId)
+    if (seen.has(id)) continue
+    seen.add(id)
+    const sourceKind: SessionSourceKind =
+      e.sourceKind === 'live-chat' || e.sourceKind === 'live-terminal' || e.sourceKind === 'history'
+        ? e.sourceKind
+        : 'history'
+    items.push({
+      id,
+      hostKey,
+      hostLabel:
+        typeof e.hostLabel === 'string' && e.hostLabel
+          ? e.hostLabel
+          : hostKey === 'local'
+            ? '本机 Mac'
+            : hostKey,
+      envSelector: typeof e.envSelector === 'string' && e.envSelector ? e.envSelector : null,
+      sessionId,
+      orcaSessionId:
+        typeof e.orcaSessionId === 'string' && e.orcaSessionId ? e.orcaSessionId : null,
+      resumableSessionId:
+        typeof e.resumableSessionId === 'string' && e.resumableSessionId
+          ? e.resumableSessionId
+          : null,
+      terminalId: typeof e.terminalId === 'string' && e.terminalId ? e.terminalId : null,
+      sourceKind,
+      agent,
+      title: cleanTitle(typeof e.title === 'string' ? e.title : null),
+      customTitle:
+        typeof e.customTitle === 'string' && e.customTitle.trim() ? e.customTitle.trim() : null,
+      note: typeof e.note === 'string' && e.note.trim() ? e.note.trim() : null,
+      workspaceId: typeof e.workspaceId === 'string' && e.workspaceId ? e.workspaceId : null,
+      workspaceName:
+        typeof e.workspaceName === 'string' && e.workspaceName ? e.workspaceName : null,
+      cwd: typeof e.cwd === 'string' && e.cwd ? e.cwd : null,
+      branch: typeof e.branch === 'string' && e.branch ? e.branch : null,
+      snippet: typeof e.snippet === 'string' && e.snippet ? e.snippet : null,
+      messageCount: typeof e.messageCount === 'number' ? e.messageCount : null,
+      turnCount: typeof e.turnCount === 'number' ? e.turnCount : null,
+      favoritedAt: typeof e.favoritedAt === 'number' && Number.isFinite(e.favoritedAt) ? e.favoritedAt : Date.now(),
+      updatedAt: typeof e.updatedAt === 'number' && Number.isFinite(e.updatedAt) ? e.updatedAt : Date.now(),
+      pinned: e.pinned === true,
+    })
+  }
+  return sortFavorites(items)
+}
+
+export function sortFavorites(items: FavoriteItem[]): FavoriteItem[] {
+  return [...items].sort((a, b) => {
+    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
+    return b.favoritedAt - a.favoritedAt
+  })
+}
+
+export function sessionToFavorite(session: SessionRecord, now = Date.now()): FavoriteItem {
+  return {
+    id: session.favoriteId,
+    hostKey: session.hostKey,
+    hostLabel: session.hostLabel,
+    envSelector: session.envSelector,
+    sessionId: session.sessionId,
+    orcaSessionId: session.orcaSessionId,
+    resumableSessionId: session.resumableSessionId ?? null,
+    terminalId: session.terminalId,
+    sourceKind: session.sourceKind,
+    agent: session.agent,
+    title: session.title,
+    customTitle: null,
+    note: null,
+    workspaceId: session.workspaceId,
+    workspaceName: session.workspaceName,
+    cwd: session.cwd,
+    branch: session.branch,
+    snippet: session.snippet,
+    messageCount: session.messageCount ?? null,
+    turnCount: session.turnCount ?? null,
+    favoritedAt: now,
+    updatedAt: session.updatedAt || now,
+    pinned: false,
+  }
+}
+
+export function toggleFavoriteInList(
+  favorites: FavoriteItem[],
+  session: SessionRecord,
+  now = Date.now(),
+): { favorites: FavoriteItem[]; added: boolean; item: FavoriteItem } {
+  const existing = favorites.find((f) => f.id === session.favoriteId)
+  if (existing) {
+    return {
+      favorites: favorites.filter((f) => f.id !== session.favoriteId),
+      added: false,
+      item: existing,
+    }
+  }
+  const created = sessionToFavorite(session, now)
+  return {
+    favorites: sortFavorites([created, ...favorites]),
+    added: true,
+    item: created,
+  }
+}
+
+export function updateFavoriteInList(
+  favorites: FavoriteItem[],
+  id: string,
+  patch: { customTitle?: string | null; note?: string | null; pinned?: boolean },
+): FavoriteItem[] {
+  const next = favorites.map((item) => {
+    if (item.id !== id) return item
+    return {
+      ...item,
+      ...(patch.customTitle !== undefined
+        ? { customTitle: patch.customTitle?.trim() || null }
+        : {}),
+      ...(patch.note !== undefined ? { note: patch.note?.trim() || null } : {}),
+      ...(patch.pinned !== undefined ? { pinned: patch.pinned } : {}),
+    }
+  })
+  return sortFavorites(next)
+}
+
+export function syncFavoritesWithLiveSessions(
+  favorites: FavoriteItem[],
+  liveSessions: SessionRecord[],
+): FavoriteItem[] {
+  if (favorites.length === 0 || liveSessions.length === 0) return favorites
+  const byId = new Map(liveSessions.map((s) => [s.favoriteId, s]))
+  const byOrcaId = new Map<string, SessionRecord>()
+  for (const s of liveSessions) {
+    if (s.orcaSessionId) byOrcaId.set(`${s.hostKey}::${s.orcaSessionId}`, s)
+  }
+
+  return favorites.map((fav) => {
+    const live =
+      byId.get(fav.id) ??
+      (fav.orcaSessionId ? byOrcaId.get(`${fav.hostKey}::${fav.orcaSessionId}`) : undefined)
+    if (!live) return fav
+    return {
+      ...fav,
+      hostLabel: live.hostLabel || fav.hostLabel,
+      resumableSessionId: live.resumableSessionId ?? fav.resumableSessionId ?? null,
+      terminalId: live.terminalId ?? fav.terminalId,
+      workspaceId: live.workspaceId ?? fav.workspaceId,
+      workspaceName: live.workspaceName ?? fav.workspaceName,
+      updatedAt: Math.max(fav.updatedAt, live.updatedAt),
+      title: live.title || fav.title,
+      snippet: live.snippet ?? fav.snippet,
+      messageCount: live.messageCount ?? fav.messageCount ?? null,
+      turnCount: live.turnCount ?? fav.turnCount ?? null,
+    }
+  })
+}
+
+export function deduplicateSessions(sessions: SessionRecord[]): SessionRecord[] {
+  const map = new Map<string, SessionRecord>()
+  for (const s of sessions) {
+    const prev = map.get(s.favoriteId)
+    if (!prev) {
+      map.set(s.favoriteId, s)
+      continue
+    }
+    // Prefer live sessions over history, and merge missing fields
+    const preferNew =
+      (s.running && !prev.running) ||
+      (s.sourceKind !== 'history' && prev.sourceKind === 'history') ||
+      (s.updatedAt > prev.updatedAt && s.running === prev.running)
+    const primary = preferNew ? s : prev
+    const secondary = preferNew ? prev : s
+    map.set(s.favoriteId, {
+      ...primary,
+      resumableSessionId: primary.resumableSessionId ?? secondary.resumableSessionId ?? null,
+      chainIds: primary.chainIds?.length ? primary.chainIds : secondary.chainIds,
+      terminalId: primary.terminalId ?? secondary.terminalId,
+      orcaSessionId: primary.orcaSessionId ?? secondary.orcaSessionId,
+      workspaceId: primary.workspaceId ?? secondary.workspaceId,
+      workspaceName: primary.workspaceName ?? secondary.workspaceName,
+      cwd: primary.cwd ?? secondary.cwd,
+      branch: primary.branch ?? secondary.branch,
+      snippet: primary.snippet ?? secondary.snippet,
+      messageCount:
+        Math.max(primary.messageCount ?? 0, secondary.messageCount ?? 0) ||
+        primary.messageCount ||
+        secondary.messageCount,
+      turnCount: primary.turnCount ?? secondary.turnCount ?? null,
+      updatedAt: Math.max(primary.updatedAt, secondary.updatedAt),
+    })
+  }
+  return [...map.values()].sort((a, b) => b.updatedAt - a.updatedAt)
+}
+
+/**
+ * Merges complete multi-turn Orca conversations with live sessions and standalone CLI history,
+ * suppressing any split single-turn fragments that belong to a parent conversation's handle chain.
+ */
+export function mergeCompleteAndCliSessions(
+  completeSessions: SessionRecord[],
+  cliHistorySessions: SessionRecord[],
+  liveSessions: SessionRecord[],
+  nativeIdToParent: Map<string, SessionRecord>,
+): SessionRecord[] {
+  const byKey = new Map<string, SessionRecord>()
+  const byOrcaId = new Map<string, SessionRecord>()
+
+  // 1. Seed with complete multi-turn conversations
+  for (const s of completeSessions) {
+    byKey.set(s.favoriteId, s)
+    if (s.orcaSessionId) byOrcaId.set(`${s.hostKey}::${s.orcaSessionId}`, s)
+  }
+
+  // 2. Overlay live sessions (preserving multi-turn counts & chainIds while adding live status/handles)
+  for (const live of liveSessions) {
+    const existing =
+      byKey.get(live.favoriteId) ??
+      (live.orcaSessionId ? byOrcaId.get(`${live.hostKey}::${live.orcaSessionId}`) : undefined)
+    if (existing) {
+      const merged: SessionRecord = {
+        ...existing,
+        title: live.title || existing.title,
+        terminalId: live.terminalId ?? existing.terminalId,
+        workspaceId: live.workspaceId ?? existing.workspaceId,
+        workspaceName: live.workspaceName ?? existing.workspaceName,
+        cwd: live.cwd ?? existing.cwd,
+        branch: live.branch ?? existing.branch,
+        snippet: live.snippet ?? existing.snippet,
+        state: live.state,
+        running: true,
+        updatedAt: Math.max(existing.updatedAt, live.updatedAt),
+      }
+      byKey.set(existing.favoriteId, merged)
+      if (existing.orcaSessionId) byOrcaId.set(`${existing.hostKey}::${existing.orcaSessionId}`, merged)
+    } else {
+      byKey.set(live.favoriteId, live)
+      if (live.orcaSessionId) byOrcaId.set(`${live.hostKey}::${live.orcaSessionId}`, live)
+    }
+  }
+
+  // 3. Add standalone CLI sessions that are NOT split fragments of any complete conversation
+  for (const cli of cliHistorySessions) {
+    const parent =
+      nativeIdToParent.get(cli.sessionId) ??
+      (cli.orcaSessionId ? nativeIdToParent.get(cli.orcaSessionId) : undefined)
+    if (parent && parent.hostKey === cli.hostKey) {
+      // Absorb fresher metadata (like branch or updatedAt) into parent without creating a duplicate row
+      const cur = byKey.get(parent.favoriteId)
+      if (cur) {
+        byKey.set(parent.favoriteId, {
+          ...cur,
+          branch: cur.branch ?? cli.branch,
+          updatedAt: Math.max(cur.updatedAt, cli.updatedAt),
+        })
+      }
+      continue
+    }
+    if (!byKey.has(cli.favoriteId)) {
+      byKey.set(cli.favoriteId, {
+        ...cli,
+        resumableSessionId: cli.resumableSessionId ?? cli.sessionId,
+      })
+    }
+  }
+
+  return [...byKey.values()].sort((a, b) => b.updatedAt - a.updatedAt)
+}
+
+/**
+ * Collapses search hits that belong to the same complete parent conversation
+ * (either via local `nativeIdToParent` or via `orcaSessionId` / `structuredSession.sessionId`).
+ */
+export function collapseSearchHits(
+  hits: SessionRecord[],
+  nativeIdToParent: Map<string, SessionRecord>,
+): SessionRecord[] {
+  const collapsed: SessionRecord[] = []
+  for (const hit of hits) {
+    const parent =
+      hit.hostKey === 'local'
+        ? nativeIdToParent.get(hit.sessionId) ??
+          (hit.orcaSessionId ? nativeIdToParent.get(hit.orcaSessionId) : undefined)
+        : undefined
+
+    if (parent) {
+      collapsed.push({
+        ...parent,
+        snippet: hit.snippet ?? parent.snippet,
+        updatedAt: Math.max(parent.updatedAt, hit.updatedAt),
+      })
+      continue
+    }
+
+    // Remote or unstructured hit: if Orca attached a structuredSession parent id, key by parent id
+    if (hit.orcaSessionId && hit.orcaSessionId !== hit.sessionId) {
+      collapsed.push({
+        ...hit,
+        favoriteId: buildFavoriteId(hit.hostKey, hit.agent, hit.orcaSessionId),
+        resumableSessionId: hit.resumableSessionId ?? hit.sessionId,
+        sessionId: hit.orcaSessionId,
+      })
+      continue
+    }
+
+    collapsed.push({
+      ...hit,
+      resumableSessionId: hit.resumableSessionId ?? hit.sessionId,
+    })
+  }
+  return deduplicateSessions(collapsed)
+}
+
+export function filterByHostAndQuery<
+  T extends {
+    hostKey: string
+    hostLabel: string
+    title: string
+    agent: string
+    workspaceName?: string | null
+    branch?: string | null
+    note?: string | null
+    customTitle?: string | null
+    snippet?: string | null
+  },
+>(items: T[], hostFilter: string, query: string): T[] {
+  const q = query.trim().toLowerCase()
+  return items.filter((item) => {
+    if (hostFilter !== 'all' && item.hostKey !== hostFilter) return false
+    if (!q) return true
+    const haystack = [
+      item.customTitle,
+      item.title,
+      item.note,
+      item.agent,
+      item.workspaceName,
+      item.branch,
+      item.hostLabel,
+      item.snippet,
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase()
+    return haystack.includes(q)
+  })
+}
+
+export function countFavoritesByHost(favorites: FavoriteItem[]): Record<string, number> {
+  const counts: Record<string, number> = { all: favorites.length }
+  for (const fav of favorites) {
+    counts[fav.hostKey] = (counts[fav.hostKey] ?? 0) + 1
+  }
+  return counts
+}
+
+export function formatStatusBarText(totalFavorites: number): string {
+  return totalFavorites > 0 ? `收藏 ${totalFavorites}` : '收藏'
+}
+
+export function buildStatusBarTooltip(favorites: FavoriteItem[], hosts: HostInfo[]): string {
+  if (favorites.length === 0) {
+    return '会话收藏：暂无收藏，点击打开面板或按快捷键收藏当前会话'
+  }
+  const counts = countFavoritesByHost(favorites)
+  const parts: string[] = []
+  for (const host of hosts) {
+    const n = counts[host.key] ?? 0
+    if (n > 0) parts.push(`${host.label} ${n}`)
+  }
+  for (const [key, n] of Object.entries(counts)) {
+    if (key === 'all' || n <= 0) continue
+    if (!hosts.some((h) => h.key === key)) {
+      const sample = favorites.find((f) => f.hostKey === key)
+      parts.push(`${sample?.hostLabel ?? key} ${n}`)
+    }
+  }
+  return `已收藏 ${favorites.length} 个会话（${parts.join(' · ')}）\n点击打开或收起收藏面板`
+}
+
+function shellQuote(value: string): string {
+  if (/^[A-Za-z0-9._:/@-]+$/.test(value)) return value
+  return `'${value.replace(/'/g, `'\\''`)}'`
+}
+
+export function buildResumeCommand(
+  agent: string,
+  sessionId: string,
+  cwd?: string | null,
+): string {
+  const id = shellQuote(sessionId)
+  const a = agent.toLowerCase()
+  let cmd: string
+  switch (a) {
+    case 'claude':
+      cmd = `claude --resume ${id}`
+      break
+    case 'codex':
+      cmd = `codex resume ${id}`
+      break
+    case 'dsh':
+      cmd = `dsh --resume ${id}`
+      break
+    case 'gemini':
+      cmd = `gemini --resume ${id}`
+      break
+    case 'codebuddy':
+      cmd = `codebuddy --resume ${id}`
+      break
+    case 'antigravity':
+      cmd = `antigravity --resume ${id}`
+      break
+    case 'opencode':
+    case 'opencode2':
+      cmd = `opencode --session ${id}`
+      break
+    default:
+      cmd = `${a} --resume ${id}`
+      break
+  }
+  if (cwd && cwd.trim()) {
+    return `cd ${shellQuote(cwd.trim())} && ${cmd}`
+  }
+  return cmd
+}
+
+export function buildCliWorktreeSelector(
+  ws: WorkspaceSnapshot | null,
+  rawWorkspaceId?: string | null,
+  cwd?: string | null,
+  workspaceName?: string | null,
+): string | null {
+  const candidateId = ws?.id || rawWorkspaceId || null
+  if (candidateId) {
+    // Strip desktop remote runtime prefix when targeting a paired environment CLI
+    const folderIdx = candidateId.indexOf('folder:')
+    if (folderIdx >= 0) {
+      return candidateId.slice(folderIdx)
+    }
+    if (candidateId.startsWith('wt2:') || candidateId.startsWith('identity:')) {
+      return candidateId.startsWith('identity:') ? candidateId : `identity:${candidateId}`
+    }
+  }
+  if (ws?.path) return `path:${ws.path}`
+  if (cwd && cwd.trim()) return `path:${cwd.trim()}`
+  if (ws?.name) return `name:${ws.name}`
+  if (workspaceName && workspaceName.trim()) return `name:${workspaceName.trim()}`
+  return null
+}
+
+export function buildHandoffPrompt(params: {
+  title: string
+  agent: string
+  hostLabel: string
+  sessionId: string
+  workspaceName?: string | null
+  cwd?: string | null
+  branch?: string | null
+  note?: string | null
+  snippet?: string | null
+  messages?: TranscriptMessage[]
+  extraInstruction?: string | null
+}): string {
+  const lines: string[] = [
+    '请接手以下会话的上下文并继续推进：',
+    '',
+    `- 原会话标题：${params.title}`,
+    `- 来源服务器：${params.hostLabel}`,
+    `- 原智能体：${params.agent}`,
+    `- 原会话 ID：${params.sessionId}`,
+  ]
+  if (params.workspaceName || params.cwd) {
+    lines.push(
+      `- 工作区：${[params.workspaceName, params.cwd].filter(Boolean).join(' · ')}`,
+    )
+  }
+  if (params.branch) {
+    lines.push(`- 分支：${params.branch}`)
+  }
+  if (params.note && params.note.trim()) {
+    lines.push(`- 收藏备注：${params.note.trim()}`)
+  }
+
+  const msgs = (params.messages ?? []).filter((m) => m.text.trim().length > 0)
+  if (msgs.length > 0) {
+    lines.push('', '### 完整会话上下文')
+    const firstUser = msgs.find((m) => m.role === 'user') ?? null
+    const tail = msgs.slice(-8)
+    const includeOpeningSeparately = firstUser !== null && !tail.includes(firstUser)
+
+    let budget = 5800
+    const rendered: string[] = []
+    if (includeOpeningSeparately && firstUser) {
+      const opening = firstUser.text.replace(/\s+\n/g, '\n').trim()
+      const clippedOpening = opening.length > 900 ? `${opening.slice(0, 900)}…` : opening
+      const entry = `**最初提问**：${clippedOpening}`
+      rendered.push(entry)
+      rendered.push(`…（中间省略 ${Math.max(0, msgs.length - tail.length - 1)} 条历史消息）…`)
+      budget -= entry.length
+    }
+
+    const tailRendered: string[] = []
+    for (let i = tail.length - 1; i >= 0; i--) {
+      const m = tail[i]
+      const speaker = m.role === 'user' ? '用户' : '原智能体'
+      const body = m.text.replace(/\s+\n/g, '\n').trim()
+      const clipped = body.length > 1100 ? `${body.slice(0, 1100)}…` : body
+      const entry = `**${speaker}**：${clipped}`
+      if (budget - entry.length < 0 && tailRendered.length > 0) break
+      budget -= entry.length
+      tailRendered.unshift(entry)
+    }
+    lines.push(...rendered, ...tailRendered)
+  } else if (params.snippet && params.snippet.trim()) {
+    lines.push('', '### 会话摘要片段', params.snippet.trim())
+  }
+
+  if (params.extraInstruction && params.extraInstruction.trim()) {
+    lines.push('', '### 本次交接要求', params.extraInstruction.trim())
+  } else {
+    lines.push('', '请先简短确认你已理解上述上下文，并告知下一步建议或直接继续执行。')
+  }
+
+  return lines.join('\n')
+}

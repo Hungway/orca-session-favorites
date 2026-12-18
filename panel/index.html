@@ -1,0 +1,2327 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>
+      :root {
+        --bg: var(--orca-background, #f6f6f4);
+        --card: var(--orca-card, #ffffff);
+        --muted: var(--orca-muted, rgba(0, 0, 0, 0.045));
+        --hover: var(--orca-accent, rgba(0, 0, 0, 0.055));
+        --fg: var(--orca-foreground, #1c1c1a);
+        --fg-muted: var(--orca-muted-foreground, #6d6d68);
+        --border: var(--orca-border, rgba(0, 0, 0, 0.09));
+        --seg-bg: rgba(0, 0, 0, 0.045);
+        --seg-active: #ffffff;
+        --seg-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+        --menu-shadow: 0 8px 24px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.06);
+        --star: #d97706;
+        --live: #10b981;
+        --warn: #d97706;
+        --danger: #dc2626;
+        --cta-bg: #1c1c1a;
+        --cta-fg: #ffffff;
+        --focus-ring: rgba(28, 28, 26, 0.45);
+      }
+
+      html.dark {
+        --bg: var(--orca-background, #161615);
+        --card: var(--orca-card, #1e1e1c);
+        --muted: var(--orca-muted, rgba(255, 255, 255, 0.06));
+        --hover: var(--orca-accent, rgba(255, 255, 255, 0.08));
+        --fg: var(--orca-foreground, #ecece8);
+        --fg-muted: var(--orca-muted-foreground, #9a9a94);
+        --border: var(--orca-border, rgba(255, 255, 255, 0.1));
+        --seg-bg: rgba(255, 255, 255, 0.06);
+        --seg-active: rgba(255, 255, 255, 0.12);
+        --seg-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+        --menu-shadow: 0 10px 28px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.25);
+        --star: #f59e0b;
+        --live: #34d399;
+        --warn: #fbbf24;
+        --danger: #f87171;
+        --cta-bg: #ecece8;
+        --cta-fg: #161615;
+        --focus-ring: rgba(236, 236, 232, 0.5);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        height: 100%;
+      }
+
+      body {
+        margin: 0;
+        padding: 12px 12px 16px;
+        font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', system-ui, sans-serif;
+        font-size: 13px;
+        line-height: 1.45;
+        color: var(--fg);
+        background: var(--bg);
+        -webkit-font-smoothing: antialiased;
+        overscroll-behavior: contain;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .num {
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* Header */
+      .header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-shrink: 0;
+      }
+
+      .title-wrap {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+      }
+
+      .title-star {
+        color: var(--star);
+        flex-shrink: 0;
+      }
+
+      .title {
+        font-size: 14px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .icon-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 24px;
+        height: 24px;
+        padding: 0;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--fg-muted);
+        cursor: pointer;
+        flex-shrink: 0;
+        -webkit-tap-highlight-color: transparent;
+        transition: background-color 140ms ease-out, color 140ms ease-out, transform 140ms ease-out;
+      }
+
+      @media (hover: hover) {
+        .icon-btn:hover {
+          background: var(--hover);
+          color: var(--fg);
+        }
+      }
+
+      .icon-btn:active {
+        transform: scale(0.95);
+      }
+
+      .icon-btn.active {
+        background: var(--muted);
+        color: var(--fg);
+      }
+
+      .icon-btn.spinning svg {
+        animation: spin 0.8s linear infinite;
+      }
+
+      @keyframes spin {
+        from { transform: rotate(0deg); }
+        to { transform: rotate(360deg); }
+      }
+
+      .icon-btn:focus-visible,
+      .seg-btn:focus-visible,
+      .view-tab:focus-visible,
+      .card-title-btn:focus-visible,
+      .search-input:focus-visible,
+      .mini-btn:focus-visible,
+      .chip-btn:focus-visible,
+      .menu-item:focus-visible,
+      .field-select:focus-visible,
+      .field-input:focus-visible {
+        outline: 2px solid var(--focus-ring);
+        outline-offset: 1px;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .icon-btn,
+        .seg-btn,
+        .card,
+        .toast {
+          transition: none;
+        }
+        .icon-btn.spinning svg {
+          animation: none;
+        }
+      }
+
+      /* Server Segmented Switcher */
+      .segmented {
+        display: flex;
+        align-items: center;
+        gap: 2px;
+        padding: 2px;
+        background: var(--seg-bg);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        flex-shrink: 0;
+        overflow-x: auto;
+        scrollbar-width: none;
+      }
+
+      .segmented::-webkit-scrollbar {
+        display: none;
+      }
+
+      .seg-btn {
+        flex: 1 1 0;
+        min-width: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        height: 27px;
+        padding: 0 8px;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--fg-muted);
+        font: inherit;
+        font-size: 12px;
+        font-weight: 500;
+        white-space: nowrap;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+        transition: background-color 140ms ease-out, color 140ms ease-out;
+      }
+
+      .seg-btn.active {
+        background: var(--seg-active);
+        color: var(--fg);
+        box-shadow: var(--seg-shadow);
+      }
+
+      @media (hover: hover) {
+        .seg-btn:not(.active):hover {
+          color: var(--fg);
+        }
+      }
+
+      .seg-dot {
+        width: 5px;
+        height: 5px;
+        border-radius: 999px;
+        background: var(--live);
+        flex-shrink: 0;
+      }
+
+      .seg-dot.offline {
+        background: var(--fg-muted);
+        opacity: 0.45;
+      }
+
+      .seg-count {
+        font-size: 11px;
+        color: var(--fg-muted);
+      }
+
+      /* View Tabs */
+      .view-tabs {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        border-bottom: 1px solid var(--border);
+        padding-bottom: 6px;
+        flex-shrink: 0;
+      }
+
+      .view-tab {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 4px 8px;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--fg-muted);
+        font: inherit;
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+        white-space: nowrap;
+        -webkit-tap-highlight-color: transparent;
+      }
+
+      .view-tab.active {
+        background: var(--muted);
+        border-color: var(--border);
+        color: var(--fg);
+      }
+
+      @media (hover: hover) {
+        .view-tab:not(.active):hover {
+          background: var(--hover);
+          color: var(--fg);
+        }
+      }
+
+      .tab-badge {
+        font-size: 11px;
+        color: var(--fg-muted);
+      }
+
+      /* Search Input */
+      .search-wrap {
+        position: relative;
+        flex-shrink: 0;
+      }
+
+      .search-icon {
+        position: absolute;
+        inset-inline-start: 9px;
+        top: 50%;
+        transform: translateY(-50%);
+        color: var(--fg-muted);
+        pointer-events: none;
+      }
+
+      .search-input {
+        width: 100%;
+        height: 31px;
+        padding: 0 28px 0 29px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--card);
+        color: var(--fg);
+        font: inherit;
+        font-size: 12.5px;
+      }
+
+      .search-input::placeholder {
+        color: var(--fg-muted);
+      }
+
+      .search-clear {
+        position: absolute;
+        inset-inline-end: 4px;
+        top: 50%;
+        transform: translateY(-50%);
+        width: 22px;
+        height: 22px;
+        border: 0;
+        border-radius: 5px;
+        background: transparent;
+        color: var(--fg-muted);
+        display: none;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+      }
+
+      .search-clear.visible {
+        display: inline-flex;
+      }
+
+      /* List */
+      .list {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        padding-bottom: 10px;
+      }
+
+      /* Native-aligned Session Card */
+      .card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 9px;
+        padding: 9px 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        transition: border-color 140ms ease-out;
+      }
+
+      @media (hover: hover) {
+        .card:hover {
+          border-color: color-mix(in srgb, var(--fg) 18%, transparent);
+        }
+      }
+
+      .card-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        min-width: 0;
+      }
+
+      .card-title-btn {
+        flex: 1 1 auto;
+        min-width: 0;
+        border: 0;
+        padding: 0;
+        background: transparent;
+        color: var(--fg);
+        font: inherit;
+        font-size: 13px;
+        font-weight: 600;
+        text-align: start;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+
+      .card-title-text {
+        min-width: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .pin-mark {
+        color: var(--fg-muted);
+        flex-shrink: 0;
+      }
+
+      .card-actions {
+        display: flex;
+        align-items: center;
+        gap: 1px;
+        flex-shrink: 0;
+      }
+
+      .star-btn.starred {
+        color: var(--star);
+      }
+
+      .chevron-svg {
+        transition: transform 140ms ease-out;
+      }
+
+      .icon-btn.expanded .chevron-svg {
+        transform: rotate(180deg);
+      }
+
+      .card-note {
+        font-size: 11.5px;
+        color: var(--fg);
+        background: var(--muted);
+        border-radius: 5px;
+        padding: 3px 7px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .card-snippet {
+        font-size: 12px;
+        color: var(--fg-muted);
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        line-height: 1.42;
+      }
+
+      .card-info {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 5px;
+        font-size: 11.5px;
+        color: var(--fg-muted);
+      }
+
+      .live-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 999px;
+        background: var(--live);
+        flex-shrink: 0;
+      }
+
+      .live-dot.warn {
+        background: var(--warn);
+      }
+
+      .sep {
+        opacity: 0.45;
+      }
+
+      .card-tags {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 5px;
+      }
+
+      .tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        max-width: 100%;
+        padding: 1px 7px;
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        background: var(--bg);
+        color: var(--fg-muted);
+        font-size: 11px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .tag-host {
+        color: var(--fg);
+        font-weight: 500;
+      }
+
+      .ws-square {
+        width: 6px;
+        height: 6px;
+        border-radius: 1.5px;
+        background: var(--fg-muted);
+        flex-shrink: 0;
+      }
+
+      /* Inline Expand / Preview Drawer */
+      .drawer {
+        margin-top: 2px;
+        padding-top: 8px;
+        border-top: 1px solid var(--border);
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+
+      .drawer-label {
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--fg);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+      }
+
+      .drawer-sub {
+        font-size: 11px;
+        font-weight: 400;
+        color: var(--fg-muted);
+      }
+
+      .preview-list {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        max-height: 180px;
+        overflow-y: auto;
+      }
+
+      .preview-msg {
+        font-size: 11.5px;
+        line-height: 1.45;
+        color: var(--fg-muted);
+        background: var(--bg);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 5px 7px;
+        overflow-wrap: break-word;
+      }
+
+      .preview-role {
+        font-weight: 600;
+        color: var(--fg);
+        margin-inline-end: 4px;
+      }
+
+      .preview-meta {
+        font-size: 11px;
+        color: var(--fg-muted);
+        overflow-wrap: anywhere;
+      }
+
+      .drawer-footer {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 6px;
+      }
+
+      /* Inline Handoff Form */
+      .chip-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+      }
+
+      .chip-btn {
+        height: 25px;
+        padding: 0 8px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: var(--bg);
+        color: var(--fg-muted);
+        font: inherit;
+        font-size: 11.5px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+
+      .chip-btn.selected {
+        background: var(--muted);
+        border-color: color-mix(in srgb, var(--fg) 32%, transparent);
+        color: var(--fg);
+      }
+
+      .field-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .field-select,
+      .field-input {
+        flex: 1 1 auto;
+        min-width: 0;
+        height: 27px;
+        padding: 0 8px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: var(--bg);
+        color: var(--fg);
+        font: inherit;
+        font-size: 12px;
+      }
+
+      .mini-btn {
+        height: 27px;
+        padding: 0 9px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: var(--muted);
+        color: var(--fg);
+        font: inherit;
+        font-size: 11.5px;
+        font-weight: 500;
+        cursor: pointer;
+        flex-shrink: 0;
+      }
+
+      .mini-btn.primary {
+        background: var(--cta-bg);
+        color: var(--cta-fg);
+        border-color: transparent;
+      }
+
+      .mini-btn:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+
+      @media (hover: hover) {
+        .mini-btn:not(.primary):not(:disabled):hover {
+          background: var(--hover);
+        }
+      }
+
+      /* Context / More Floating Menu */
+      .menu-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 40;
+      }
+
+      .menu {
+        position: fixed;
+        z-index: 50;
+        min-width: 172px;
+        max-width: 230px;
+        padding: 4px;
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        box-shadow: var(--menu-shadow);
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+      }
+
+      .menu-item {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        padding: 6px 8px;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--fg);
+        font: inherit;
+        font-size: 12.5px;
+        text-align: start;
+        cursor: pointer;
+      }
+
+      @media (hover: hover) {
+        .menu-item:hover {
+          background: var(--hover);
+        }
+      }
+
+      .menu-item.danger {
+        color: var(--danger);
+      }
+
+      .menu-sep {
+        height: 1px;
+        margin: 3px 4px;
+        background: var(--border);
+      }
+
+      /* Agent Category Groups & Filter Strip */
+      .filter-strip {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        flex-shrink: 0;
+        font-size: 11.5px;
+        color: var(--fg-muted);
+      }
+
+      .filter-pills {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+
+      .filter-pill {
+        height: 22px;
+        padding: 0 8px;
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        background: transparent;
+        color: var(--fg-muted);
+        font: inherit;
+        font-size: 11px;
+        cursor: pointer;
+      }
+
+      .filter-pill.active {
+        background: var(--muted);
+        color: var(--fg);
+        font-weight: 500;
+      }
+
+      .agent-group {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .agent-group-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        width: 100%;
+        padding: 7px 10px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--card);
+        color: var(--fg);
+        font: inherit;
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+        text-align: start;
+        -webkit-tap-highlight-color: transparent;
+      }
+
+      @media (hover: hover) {
+        .agent-group-head:hover {
+          background: var(--hover);
+        }
+      }
+
+      .agent-group-right {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        flex-shrink: 0;
+      }
+
+      .agent-count-pill {
+        min-width: 24px;
+        height: 19px;
+        padding: 0 7px;
+        border-radius: 999px;
+        background: var(--muted);
+        color: var(--fg-muted);
+        font-size: 11px;
+        font-weight: 500;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .agent-group-body {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding-inline-start: 2px;
+      }
+
+      .remote-hint {
+        padding: 8px 10px;
+        border: 1px dashed var(--border);
+        border-radius: 8px;
+        font-size: 11.5px;
+        color: var(--fg-muted);
+        line-height: 1.45;
+      }
+
+      /* Empty State */
+      .empty {
+        padding: 18px 12px;
+        text-align: center;
+        color: var(--fg-muted);
+        font-size: 12.5px;
+        line-height: 1.55;
+        text-wrap: pretty;
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+      }
+
+      .empty-title {
+        color: var(--fg);
+        font-weight: 500;
+        margin-bottom: 4px;
+      }
+
+      .empty-actions {
+        margin-top: 10px;
+        display: flex;
+        justify-content: center;
+        gap: 6px;
+      }
+
+      .kbd {
+        display: inline-block;
+        padding: 0 5px;
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        background: var(--muted);
+        font-size: 11px;
+        color: var(--fg);
+      }
+
+      /* Toast */
+      .toast {
+        position: fixed;
+        inset-inline: 12px;
+        bottom: 12px;
+        z-index: 60;
+        padding: 7px 10px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: var(--card);
+        color: var(--fg);
+        font-size: 12px;
+        box-shadow: var(--menu-shadow);
+        opacity: 0;
+        transform: translateY(6px);
+        pointer-events: none;
+        transition: opacity 150ms ease-out, transform 150ms ease-out;
+      }
+
+      .toast.visible {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    </style>
+  </head>
+  <body>
+    <header class="header">
+      <div class="title-wrap">
+        <svg class="title-star" width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M12 2.5l2.92 5.91 6.53.95-4.72 4.6 1.11 6.5L12 17.39 6.16 20.46l1.11-6.5-4.72-4.6 6.53-.95L12 2.5z" />
+        </svg>
+        <span class="title">会话收藏</span>
+      </div>
+      <button
+        id="refreshBtn"
+        class="icon-btn"
+        type="button"
+        title="刷新各服务器会话"
+        aria-label="刷新各服务器会话"
+      >
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+          <path d="M21 3v6h-6" />
+        </svg>
+      </button>
+    </header>
+
+    <div id="serverBar" class="segmented" role="tablist" aria-label="服务器筛选"></div>
+    <div id="viewTabs" class="view-tabs" role="tablist" aria-label="会话视图"></div>
+
+    <div class="search-wrap">
+      <svg class="search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="11" cy="11" r="8" />
+        <path d="m21 21-4.3-4.3" />
+      </svg>
+      <input
+        id="searchInput"
+        class="search-input"
+        type="search"
+        placeholder="搜索收藏会话或备注…"
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <button id="searchClear" class="search-clear" type="button" aria-label="清除搜索">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M18 6 6 18" />
+          <path d="m6 6 12 12" />
+        </svg>
+      </button>
+    </div>
+
+    <main id="list" class="list" aria-live="polite"></main>
+    <div id="menuHost"></div>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <script>
+      (function () {
+        const state = {
+          hosts: [],
+          workspaces: [],
+          activeHostKey: 'local',
+          activeWorkspaceId: null,
+          activeWorkspaceName: null,
+          favorites: [],
+          liveSessions: [],
+          historySessions: [],
+          updatedAt: 0,
+          selectedHost: 'all',
+          selectedView: 'favorites',
+          query: '',
+          remoteSearchResults: null,
+          remoteSearchQuery: '',
+          remoteSearchHost: '',
+          remoteSearchError: null,
+          searching: false,
+          loading: true,
+          expandedKey: null,
+          previewCache: new Map(),
+          previewLoadingKey: null,
+          handoffKey: null,
+          handoffTargetAgent: '',
+          handoffSurface: 'chat',
+          handoffWorkspaceId: '',
+          handoffExtra: '',
+          handoffSubmitting: false,
+          lastHandoffAgentByHost: {},
+          editingNoteId: null,
+          menu: null, // { cardKey, x, y }
+          multiTurnOnly: false,
+          expandedAgentGroups: new Set(),
+        }
+
+        const els = {
+          serverBar: document.getElementById('serverBar'),
+          viewTabs: document.getElementById('viewTabs'),
+          searchInput: document.getElementById('searchInput'),
+          searchClear: document.getElementById('searchClear'),
+          refreshBtn: document.getElementById('refreshBtn'),
+          list: document.getElementById('list'),
+          menuHost: document.getElementById('menuHost'),
+          toast: document.getElementById('toast'),
+        }
+
+        let cardIndex = new Map()
+        let toastTimer = null
+        let searchTimer = null
+        let searchSeq = 0
+
+        function escapeHtml(s) {
+          return String(s ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;')
+        }
+
+        function showToast(msg) {
+          if (!msg) return
+          els.toast.textContent = msg
+          els.toast.classList.add('visible')
+          clearTimeout(toastTimer)
+          toastTimer = setTimeout(() => {
+            els.toast.classList.remove('visible')
+          }, 2800)
+        }
+
+        function formatRelativeTime(ts) {
+          if (!ts || !Number.isFinite(ts)) return ''
+          const diff = Math.max(0, Date.now() - ts)
+          const sec = Math.floor(diff / 1000)
+          if (sec < 60) return '刚刚'
+          const min = Math.floor(sec / 60)
+          if (min < 60) return min + ' 分钟前'
+          const hr = Math.floor(min / 60)
+          if (hr < 24) return hr + ' 小时前'
+          const day = Math.floor(hr / 24)
+          if (day < 30) return day + ' 天前'
+          return Math.floor(day / 30) + ' 个月前'
+        }
+
+        function formatAgentLabel(agent) {
+          const map = {
+            antigravity: 'Antigravity',
+            codex: 'Codex',
+            claude: 'Claude',
+            dsh: 'DeepSeek Harness',
+            codebuddy: 'CodeBuddy',
+            gemini: 'Gemini',
+            pi: 'Pi',
+            cursor: 'Cursor',
+          }
+          const key = String(agent || '').toLowerCase()
+          return map[key] || agent || 'Agent'
+        }
+
+        function shortAgentLabel(agent) {
+          const map = {
+            antigravity: 'Antigravity',
+            codex: 'Codex',
+            claude: 'Claude',
+            dsh: 'DSH',
+            codebuddy: 'CodeBuddy',
+            gemini: 'Gemini',
+            pi: 'Pi',
+          }
+          const key = String(agent || '').toLowerCase()
+          return map[key] || agent || 'Agent'
+        }
+
+        function normalizeHostKey(wsHostId) {
+          if (!wsHostId || wsHostId === 'local') return 'local'
+          if (wsHostId.startsWith('runtime:')) return 'env:' + wsHostId.slice('runtime:'.length)
+          if (wsHostId.startsWith('ssh:')) return 'ssh:' + wsHostId.slice('ssh:'.length)
+          return wsHostId
+        }
+
+        const ICONS = {
+          play: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>',
+          handoff: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v6"/><path d="M9 10h6"/></svg>',
+          chevron: '<svg class="chevron-svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
+          more: '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>',
+          starFilled: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.5l2.92 5.91 6.53.95-4.72 4.6 1.11 6.5L12 17.39 6.16 20.46l1.11-6.5-4.72-4.6 6.53-.95L12 2.5z"/></svg>',
+          starOutline: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5l2.92 5.91 6.53.95-4.72 4.6 1.11 6.5L12 17.39 6.16 20.46l1.11-6.5-4.72-4.6 6.53-.95L12 2.5z"/></svg>',
+          pin: '<svg width="11.5" height="11.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>',
+          copy: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+          edit: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+          folder: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>',
+        }
+
+        function favoriteIdSet() {
+          return new Set(state.favorites.map((f) => f.id))
+        }
+
+        function liveMapById() {
+          const map = new Map()
+          for (const s of state.liveSessions) map.set(s.favoriteId, s)
+          return map
+        }
+
+        function getSelectedHostObj() {
+          return state.hosts.find((h) => h.key === state.selectedHost) || null
+        }
+
+        function getHostInstalledAgents(hostKey) {
+          const h = state.hosts.find((x) => x.key === hostKey)
+          if (h && Array.isArray(h.installedAgents) && h.installedAgents.length > 0) {
+            return h.installedAgents
+          }
+          return [
+            { id: 'antigravity', name: 'Antigravity' },
+            { id: 'codex', name: 'Codex' },
+            { id: 'claude', name: 'Claude' },
+            { id: 'dsh', name: 'DeepSeek Harness' },
+            { id: 'codebuddy', name: 'CodeBuddy' },
+          ]
+        }
+
+        function getHostWorkspaces(hostKey) {
+          return state.workspaces.filter((w) => normalizeHostKey(w.hostId) === hostKey)
+        }
+
+        function matchesFilter(item, hostFilter, query) {
+          if (hostFilter !== 'all' && item.hostKey !== hostFilter) return false
+          const q = query.trim().toLowerCase()
+          if (!q) return true
+          const hay = [
+            item.customTitle,
+            item.title,
+            item.note,
+            item.agent,
+            item.workspaceName,
+            item.branch,
+            item.hostLabel,
+            item.snippet,
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase()
+          return hay.includes(q)
+        }
+
+        function countForHost(items, hostKey) {
+          if (hostKey === 'all') return items.length
+          return items.filter((x) => x.hostKey === hostKey).length
+        }
+
+        function buildResumeCommandLocal(agent, sessionId, cwd) {
+          const a = String(agent || '').toLowerCase()
+          let cmd = a + ' --resume ' + sessionId
+          if (a === 'codex') cmd = 'codex resume ' + sessionId
+          else if (a === 'opencode' || a === 'opencode2') cmd = 'opencode --session ' + sessionId
+          if (cwd) return 'cd "' + cwd + '" && ' + cmd
+          return cmd
+        }
+
+        async function copyText(text, label) {
+          try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              await navigator.clipboard.writeText(text)
+              showToast(label || '已复制')
+              return
+            }
+          } catch {}
+          const ta = document.createElement('textarea')
+          ta.value = text
+          ta.style.position = 'fixed'
+          ta.style.opacity = '0'
+          document.body.appendChild(ta)
+          ta.select()
+          document.execCommand('copy')
+          ta.remove()
+          showToast(label || '已复制')
+        }
+
+        function updateSearchPlaceholder() {
+          const hostObj = getSelectedHostObj()
+          const hostPrefix = hostObj ? hostObj.label + ' ' : ''
+          if (state.selectedView === 'favorites') {
+            els.searchInput.placeholder = '搜索' + hostPrefix + '收藏会话或备注…'
+          } else if (state.selectedView === 'active') {
+            els.searchInput.placeholder = '筛选' + hostPrefix + '活跃会话…'
+          } else if (hostObj && hostObj.kind === 'environment') {
+            els.searchInput.placeholder = '输入关键词搜索 ' + hostObj.label + ' 远程历史…'
+          } else {
+            els.searchInput.placeholder = '搜索' + hostPrefix + '完整会话（回车全库检索）…'
+          }
+          els.searchClear.classList.toggle('visible', state.query.length > 0)
+        }
+
+        function isMultiTurnSession(s) {
+          if (typeof s.turnCount === 'number') return s.turnCount >= 2
+          if (typeof s.messageCount === 'number') return s.messageCount >= 4
+          return true
+        }
+
+        function getCurrentHistoryDataset() {
+          const trimmed = state.query.trim()
+          let base
+          if (
+            trimmed &&
+            state.remoteSearchQuery === trimmed &&
+            state.remoteSearchHost === state.selectedHost &&
+            Array.isArray(state.remoteSearchResults)
+          ) {
+            base = state.remoteSearchResults
+          } else {
+            base = state.historySessions
+          }
+          if (state.multiTurnOnly) {
+            base = base.filter(isMultiTurnSession)
+          }
+          return base
+        }
+
+        function renderServerBar() {
+          const hostItems = [
+            { key: 'all', label: '全部', online: true, isCurrent: false },
+            ...state.hosts.map((h) => ({
+              key: h.key,
+              label: h.label,
+              online: h.online,
+              isCurrent: h.key === state.activeHostKey,
+            })),
+          ]
+
+          // Strict invariant: every count shown equals the exact number of loaded items for that host in the current view
+          const countSource =
+            state.selectedView === 'favorites'
+              ? state.favorites
+              : state.selectedView === 'active'
+                ? state.liveSessions
+                : state.multiTurnOnly
+                  ? state.historySessions.filter(isMultiTurnSession)
+                  : state.historySessions
+
+          els.serverBar.innerHTML = hostItems
+            .map((h) => {
+              const active = state.selectedHost === h.key
+              const n = countForHost(countSource, h.key)
+              const dot =
+                h.key !== 'all'
+                  ? '<span class="seg-dot' +
+                    (h.online ? '' : ' offline') +
+                    '" title="' +
+                    (h.isCurrent ? '当前工作区所在服务器' : h.online ? '在线' : '离线') +
+                    '"></span>'
+                  : ''
+              return (
+                '<button class="seg-btn' +
+                (active ? ' active' : '') +
+                '" type="button" role="tab" aria-selected="' +
+                String(active) +
+                '" data-host="' +
+                escapeHtml(h.key) +
+                '">' +
+                dot +
+                '<span>' +
+                escapeHtml(h.label) +
+                '</span>' +
+                (n > 0 ? '<span class="seg-count num">' + n + '</span>' : '') +
+                '</button>'
+              )
+            })
+            .join('')
+        }
+
+        function renderViewTabs() {
+          const favCount = countForHost(state.favorites, state.selectedHost)
+          const liveCount = countForHost(state.liveSessions, state.selectedHost)
+          const histBase = state.multiTurnOnly
+            ? state.historySessions.filter(isMultiTurnSession)
+            : state.historySessions
+          const histCount = countForHost(histBase, state.selectedHost)
+
+          const tabs = [
+            { id: 'favorites', label: '已收藏', count: favCount },
+            { id: 'active', label: '活跃会话', count: liveCount },
+            { id: 'history', label: '历史会话', count: histCount },
+          ]
+
+          els.viewTabs.innerHTML = tabs
+            .map((t) => {
+              const active = state.selectedView === t.id
+              return (
+                '<button class="view-tab' +
+                (active ? ' active' : '') +
+                '" type="button" role="tab" aria-selected="' +
+                String(active) +
+                '" data-view="' +
+                t.id +
+                '">' +
+                '<span>' +
+                t.label +
+                '</span>' +
+                (t.count > 0 ? '<span class="tab-badge num">' + t.count + '</span>' : '') +
+                '</button>'
+              )
+            })
+            .join('')
+        }
+
+        function renderPreviewDrawer(cardKey, item) {
+          if (state.expandedKey !== cardKey) return ''
+          const cached = state.previewCache.get(cardKey)
+          if (state.previewLoadingKey === cardKey && !cached) {
+            return '<div class="drawer"><div class="drawer-sub">正在读取对话预览…</div></div>'
+          }
+          const messages = cached?.messages || (item.snippet ? [{ role: 'assistant', text: item.snippet }] : [])
+          const msgHtml =
+            messages.length > 0
+              ? '<div class="preview-list">' +
+                messages
+                  .map(
+                    (m) =>
+                      '<div class="preview-msg"><span class="preview-role">' +
+                      (m.role === 'user' ? '你：' : '智能体：') +
+                      '</span>' +
+                      escapeHtml(m.text.length > 260 ? m.text.slice(0, 260) + '…' : m.text) +
+                      '</div>',
+                  )
+                  .join('') +
+                '</div>'
+              : '<div class="drawer-sub">该历史会话暂无内联消息预览，可直接恢复或在上方交接。</div>'
+
+          const pathLine = cached?.cwd || item.cwd
+            ? '<div class="preview-meta">目录：' + escapeHtml(cached?.cwd || item.cwd) + '</div>'
+            : ''
+          const idLine = '<div class="preview-meta">会话 ID：' + escapeHtml(item.sessionId) + '</div>'
+
+          return (
+            '<div class="drawer">' +
+            msgHtml +
+            pathLine +
+            idLine +
+            '<div class="drawer-footer">' +
+            '<button class="mini-btn" type="button" data-copy-resume="' +
+            escapeHtml(cardKey) +
+            '">复制恢复命令</button>' +
+            '<button class="mini-btn" type="button" data-handoff-open="' +
+            escapeHtml(cardKey) +
+            '">交接给智能体</button>' +
+            '</div>' +
+            '</div>'
+          )
+        }
+
+        function renderHandoffDrawer(cardKey, item) {
+          if (state.handoffKey !== cardKey) return ''
+          const agents = getHostInstalledAgents(item.hostKey)
+          const workspaces = getHostWorkspaces(item.hostKey)
+          const selectedAgent = state.handoffTargetAgent || agents[0]?.id || 'codex'
+
+          const agentChips = agents
+            .map((a) => {
+              const sel = a.id === selectedAgent
+              return (
+                '<button class="chip-btn' +
+                (sel ? ' selected' : '') +
+                '" type="button" data-handoff-agent="' +
+                escapeHtml(a.id) +
+                '">' +
+                escapeHtml(shortAgentLabel(a.id)) +
+                '</button>'
+              )
+            })
+            .join('')
+
+          const wsOptions =
+            workspaces.length > 0
+              ? workspaces
+                  .map((w) => {
+                    const sel = w.id === state.handoffWorkspaceId
+                    return (
+                      '<option value="' +
+                      escapeHtml(w.id) +
+                      '"' +
+                      (sel ? ' selected' : '') +
+                      '>' +
+                      escapeHtml(w.name) +
+                      '</option>'
+                    )
+                  })
+                  .join('')
+              : '<option value="">' + escapeHtml(item.workspaceName || '默认工作区') + '</option>'
+
+          return (
+            '<form class="drawer" data-handoff-form="' +
+            escapeHtml(cardKey) +
+            '">' +
+            '<div class="drawer-label">' +
+            '<span>交接给智能体</span>' +
+            '<span class="drawer-sub">' +
+            escapeHtml(item.hostLabel) +
+            '</span>' +
+            '</div>' +
+            '<div class="chip-row">' +
+            agentChips +
+            '</div>' +
+            '<div class="field-row">' +
+            '<select class="field-select" data-handoff-ws="1" aria-label="目标工作区">' +
+            wsOptions +
+            '</select>' +
+            '<select class="field-select" style="flex:0 0 78px" data-handoff-surface="1" aria-label="打开方式">' +
+            '<option value="chat"' +
+            (state.handoffSurface === 'chat' ? ' selected' : '') +
+            '>聊天</option>' +
+            '<option value="terminal"' +
+            (state.handoffSurface === 'terminal' ? ' selected' : '') +
+            '>终端</option>' +
+            '</select>' +
+            '</div>' +
+            '<input class="field-input" type="text" data-handoff-extra="1" value="' +
+            escapeHtml(state.handoffExtra) +
+            '" placeholder="补充交接指令（可选，留空直接继续）…" />' +
+            '<div class="drawer-footer">' +
+            '<button class="mini-btn" type="button" data-handoff-cancel="1">取消</button>' +
+            '<button class="mini-btn primary" type="submit"' +
+            (state.handoffSubmitting ? ' disabled' : '') +
+            '>' +
+            (state.handoffSubmitting ? '交接中…' : '开始交接') +
+            '</button>' +
+            '</div>' +
+            '</form>'
+          )
+        }
+
+        function renderNoteDrawer(fav) {
+          if (!fav || state.editingNoteId !== fav.id) return ''
+          return (
+            '<form class="drawer" data-note-form="' +
+            escapeHtml(fav.id) +
+            '">' +
+            '<div class="field-row">' +
+            '<input class="field-input" type="text" value="' +
+            escapeHtml(fav.note || '') +
+            '" placeholder="输入备注（留空清除）…" maxlength="120" />' +
+            '<button class="mini-btn primary" type="submit">保存</button>' +
+            '<button class="mini-btn" type="button" data-note-cancel="1">取消</button>' +
+            '</div>' +
+            '</form>'
+          )
+        }
+
+        function renderCard(cardKey, item, opts) {
+          const isFavTab = opts.isFavTab
+          const starred = opts.starred
+          const live = opts.live
+          const showHostTag = state.selectedHost === 'all'
+          const displayTitle = item.customTitle || item.title
+          const isExpanded = state.expandedKey === cardKey
+          const isHandoffOpen = state.handoffKey === cardKey
+
+          const running = Boolean(live || item.running)
+          const liveState = live?.state || item.state
+          const liveDot = running
+            ? '<span class="live-dot' +
+              (liveState === 'waiting' || liveState === 'blocked' ? ' warn' : '') +
+              '" title="' +
+              (liveState === 'working' ? '运行中' : '当前已打开') +
+              '"></span>'
+            : ''
+
+          const snippetText = item.snippet || live?.snippet || null
+          const noteHtml = item.note ? '<div class="card-note">备注：' + escapeHtml(item.note) + '</div>' : ''
+          const snippetHtml =
+            !isExpanded && snippetText
+              ? '<div class="card-snippet">' + escapeHtml(snippetText) + '</div>'
+              : ''
+
+          const infoParts = [
+            '<span>' + escapeHtml(shortAgentLabel(item.agent)) + '</span>',
+            item.turnCount != null && item.turnCount > 0
+              ? '<span class="num">' + item.turnCount + ' 轮</span>'
+              : null,
+            item.messageCount != null && item.messageCount > 0
+              ? '<span class="num">' + item.messageCount + ' 条</span>'
+              : null,
+            formatRelativeTime(item.updatedAt || item.favoritedAt)
+              ? '<span class="num">' + escapeHtml(formatRelativeTime(item.updatedAt || item.favoritedAt)) + '</span>'
+              : null,
+          ].filter(Boolean)
+
+          const tags = []
+          if (showHostTag) {
+            tags.push('<span class="tag tag-host">' + escapeHtml(item.hostLabel) + '</span>')
+          }
+          if (item.workspaceName) {
+            tags.push(
+              '<span class="tag" title="' +
+                escapeHtml(item.cwd || item.workspaceName) +
+                '"><span class="ws-square"></span><span>' +
+                escapeHtml(item.workspaceName) +
+                '</span></span>',
+            )
+          }
+          if (item.branch) {
+            tags.push('<span class="tag">' + escapeHtml(item.branch) + '</span>')
+          }
+
+          const thirdBtn = isFavTab
+            ? '<button class="icon-btn' +
+              (isExpanded ? ' active expanded' : '') +
+              '" type="button" data-expand-card="' +
+              escapeHtml(cardKey) +
+              '" title="展开详情预览" aria-label="展开详情预览">' +
+              ICONS.chevron +
+              '</button>'
+            : '<button class="icon-btn star-btn' +
+              (starred ? ' starred' : '') +
+              '" type="button" data-toggle-star="' +
+              escapeHtml(cardKey) +
+              '" title="' +
+              (starred ? '取消收藏' : '加入收藏') +
+              '" aria-label="' +
+              (starred ? '取消收藏' : '加入收藏') +
+              '">' +
+              (starred ? ICONS.starFilled : ICONS.starOutline) +
+              '</button>'
+
+          return (
+            '<article class="card">' +
+            '<div class="card-head">' +
+            '<button class="card-title-btn" type="button" data-resume-folder="' +
+            escapeHtml(cardKey) +
+            '" title="' +
+            escapeHtml(displayTitle) +
+            '">' +
+            (item.pinned ? '<span class="pin-mark" title="已置顶">' + ICONS.pin + '</span>' : '') +
+            '<span class="card-title-text">' +
+            escapeHtml(displayTitle) +
+            '</span>' +
+            '</button>' +
+            '<div class="card-actions">' +
+            '<button class="icon-btn" type="button" data-resume-folder="' +
+            escapeHtml(cardKey) +
+            '" title="在文件夹中恢复" aria-label="在文件夹中恢复">' +
+            ICONS.play +
+            '</button>' +
+            '<button class="icon-btn' +
+            (isHandoffOpen ? ' active' : '') +
+            '" type="button" data-handoff-open="' +
+            escapeHtml(cardKey) +
+            '" title="交接给智能体" aria-label="交接给智能体">' +
+            ICONS.handoff +
+            '</button>' +
+            thirdBtn +
+            '<button class="icon-btn" type="button" data-menu-open="' +
+            escapeHtml(cardKey) +
+            '" title="更多操作" aria-label="更多操作">' +
+            ICONS.more +
+            '</button>' +
+            '</div>' +
+            '</div>' +
+            noteHtml +
+            snippetHtml +
+            '<div class="card-info">' +
+            liveDot +
+            infoParts.join('<span class="sep">·</span>') +
+            '</div>' +
+            (tags.length > 0 ? '<div class="card-tags">' + tags.join('') + '</div>' : '') +
+            renderHandoffDrawer(cardKey, item) +
+            renderPreviewDrawer(cardKey, item) +
+            (isFavTab ? renderNoteDrawer(item) : '') +
+            '</article>'
+          )
+        }
+
+        function renderMenu() {
+          if (!state.menu) {
+            els.menuHost.innerHTML = ''
+            return
+          }
+          const entry = cardIndex.get(state.menu.cardKey)
+          if (!entry) {
+            state.menu = null
+            els.menuHost.innerHTML = ''
+            return
+          }
+          const item = entry.item
+          const fav = state.favorites.find((f) => f.id === entry.favoriteId)
+          const isStarred = Boolean(fav)
+          const isExpanded = state.expandedKey === state.menu.cardKey
+
+          const menuWidth = 184
+          const menuHeight = isStarred ? 290 : 210
+          const left = Math.max(8, Math.min(window.innerWidth - menuWidth - 8, state.menu.x - menuWidth + 24))
+          const top = Math.max(8, Math.min(window.innerHeight - menuHeight - 8, state.menu.y + 4))
+
+          const favItems = isStarred
+            ? '<button class="menu-item" type="button" data-menu-act="pin">' +
+              ICONS.pin +
+              '<span>' +
+              (fav.pinned ? '取消置顶' : '置顶收藏') +
+              '</span></button>' +
+              '<button class="menu-item" type="button" data-menu-act="note">' +
+              ICONS.edit +
+              '<span>' +
+              (fav.note ? '编辑备注' : '添加备注') +
+              '</span></button>'
+            : ''
+
+          els.menuHost.innerHTML =
+            '<div class="menu-backdrop" data-menu-close="1"></div>' +
+            '<div class="menu" role="menu" style="left:' +
+            left +
+            'px;top:' +
+            top +
+            'px">' +
+            '<button class="menu-item" type="button" data-menu-act="resume-folder">' +
+            ICONS.play +
+            '<span>在文件夹中恢复</span></button>' +
+            '<button class="menu-item" type="button" data-menu-act="resume-current">' +
+            ICONS.folder +
+            '<span>在当前工作区恢复</span></button>' +
+            '<button class="menu-item" type="button" data-menu-act="handoff">' +
+            ICONS.handoff +
+            '<span>交接给智能体…</span></button>' +
+            '<button class="menu-item" type="button" data-menu-act="expand">' +
+            ICONS.chevron +
+            '<span>' +
+            (isExpanded ? '收起对话预览' : '展开对话预览') +
+            '</span></button>' +
+            '<div class="menu-sep"></div>' +
+            '<button class="menu-item" type="button" data-menu-act="copy-resume">' +
+            ICONS.copy +
+            '<span>复制恢复命令</span></button>' +
+            '<button class="menu-item" type="button" data-menu-act="copy-id">' +
+            ICONS.copy +
+            '<span>复制会话 ID</span></button>' +
+            '<div class="menu-sep"></div>' +
+            favItems +
+            '<button class="menu-item' +
+            (isStarred ? ' danger' : '') +
+            '" type="button" data-menu-act="toggle-star">' +
+            (isStarred ? ICONS.starFilled : ICONS.starOutline) +
+            '<span>' +
+            (isStarred ? '取消收藏' : '加入收藏') +
+            '</span></button>' +
+            '</div>'
+        }
+
+        function renderList() {
+          cardIndex = new Map()
+          const favIds = favoriteIdSet()
+          const liveMap = liveMapById()
+
+          if (state.loading) {
+            els.list.innerHTML = '<div class="empty">正在加载各服务器会话…</div>'
+            return
+          }
+
+          if (state.selectedView === 'favorites') {
+            const list = state.favorites.filter((f) =>
+              matchesFilter(f, state.selectedHost, state.query),
+            )
+            if (list.length === 0) {
+              const hostObj = getSelectedHostObj()
+              const scopeName = hostObj ? '「' + hostObj.label + '」' : ''
+              els.list.innerHTML =
+                '<div class="empty">' +
+                '<div class="empty-title">' +
+                (state.query ? '没有匹配的收藏会话' : scopeName + '还没有收藏的会话') +
+                '</div>' +
+                '<div>' +
+                (state.query
+                  ? '换个关键词试试，或切换到「全部」服务器查看。'
+                  : '在「活跃会话」或「历史检索」中点星标即可收藏，也可按 <span class="kbd">⌘⇧D</span> 收藏当前活跃会话。') +
+                '</div>' +
+                (!state.query
+                  ? '<div class="empty-actions"><button class="mini-btn" type="button" data-jump-view="active">查看活跃会话</button><button class="mini-btn" type="button" data-jump-view="history">去历史检索</button></div>'
+                  : '') +
+                '</div>'
+              return
+            }
+            els.list.innerHTML = list
+              .map((f) => {
+                const key = 'fav:' + f.id
+                cardIndex.set(key, { item: f, favoriteId: f.id, isFavTab: true })
+                return renderCard(key, f, {
+                  isFavTab: true,
+                  starred: true,
+                  live: liveMap.get(f.id) || null,
+                })
+              })
+              .join('')
+            return
+          }
+
+          if (state.selectedView === 'active') {
+            const list = state.liveSessions.filter((s) =>
+              matchesFilter(s, state.selectedHost, state.query),
+            )
+            if (list.length === 0) {
+              const hostObj = getSelectedHostObj()
+              els.list.innerHTML =
+                '<div class="empty">' +
+                '<div class="empty-title">' +
+                (state.query ? '没有匹配的活跃会话' : '暂无活跃会话') +
+                '</div>' +
+                '<div>' +
+                (hostObj && !hostObj.online
+                  ? hostObj.label + ' 当前离线，请检查连接后刷新。'
+                  : '左侧工作区中已打开的智能体会话会显示在这里。') +
+                '</div>' +
+                '</div>'
+              return
+            }
+            els.list.innerHTML = list
+              .map((s) => {
+                const key = 'live:' + s.favoriteId
+                cardIndex.set(key, { item: s, favoriteId: s.favoriteId, isFavTab: false })
+                return renderCard(key, s, {
+                  isFavTab: false,
+                  starred: favIds.has(s.favoriteId),
+                  live: s,
+                })
+              })
+              .join('')
+            return
+          }
+
+          // History view with collapsible agent category groups
+          const trimmed = state.query.trim()
+          const hostObj = getSelectedHostObj()
+
+          if (state.searching) {
+            els.list.innerHTML =
+              '<div class="empty">正在检索' +
+              (hostObj ? ' ' + escapeHtml(hostObj.label) + ' ' : '各服务器') +
+              '历史会话…</div>'
+            return
+          }
+
+          const dataset = getCurrentHistoryDataset()
+          const filtered = trimmed
+            ? state.remoteSearchQuery === trimmed && state.remoteSearchHost === state.selectedHost
+              ? dataset.filter((s) => state.selectedHost === 'all' || s.hostKey === state.selectedHost)
+              : dataset.filter((s) => matchesFilter(s, state.selectedHost, trimmed))
+            : dataset.filter((s) => matchesFilter(s, state.selectedHost, ''))
+
+          const filterStrip =
+            '<div class="filter-strip">' +
+            '<div class="filter-pills">' +
+            '<button class="filter-pill' +
+            (!state.multiTurnOnly ? ' active' : '') +
+            '" type="button" data-multi-filter="all">全部完整会话</button>' +
+            '<button class="filter-pill' +
+            (state.multiTurnOnly ? ' active' : '') +
+            '" type="button" data-multi-filter="multi">仅多轮 (≥2 轮)</button>' +
+            '</div>' +
+            '<span class="num">共 ' +
+            filtered.length +
+            ' 个</span>' +
+            '</div>'
+
+          const remoteHint =
+            !trimmed && hostObj && hostObj.kind === 'environment'
+              ? '<div class="remote-hint">' +
+                escapeHtml(hostObj.label) +
+                ' 已列出当前在线会话；输入关键词即可全文搜索该服务器的历史记录并按完整会话归并。</div>'
+              : ''
+
+          if (filtered.length === 0) {
+            els.list.innerHTML =
+              filterStrip +
+              remoteHint +
+              '<div class="empty">' +
+              '<div class="empty-title">' +
+              (trimmed ? '没有找到相关历史会话' : '暂无可显示的历史会话') +
+              '</div>' +
+              '<div>' +
+              escapeHtml(
+                state.remoteSearchError ||
+                  (state.multiTurnOnly
+                    ? '当前筛选为「仅多轮」，可切回「全部完整会话」查看。'
+                    : '输入标题、项目名或对话关键词可全文检索。'),
+              ) +
+              '</div>' +
+              '</div>'
+            return
+          }
+
+          // Group by agent in descending order of most recent activity (matching Orca native history)
+          const groupMap = new Map()
+          for (const s of filtered) {
+            const key = String(s.agent || 'other').toLowerCase()
+            if (!groupMap.has(key)) groupMap.set(key, [])
+            groupMap.get(key).push(s)
+          }
+          const groups = [...groupMap.entries()].sort((a, b) => {
+            const latestA = a[1][0]?.updatedAt || 0
+            const latestB = b[1][0]?.updatedAt || 0
+            return latestB - latestA
+          })
+
+          const autoExpand = Boolean(trimmed) || groups.length === 1
+          const groupsHtml = groups
+            .map(([agentKey, items]) => {
+              const isOpen = autoExpand || state.expandedAgentGroups.has(agentKey)
+              const cardsHtml = isOpen
+                ? '<div class="agent-group-body">' +
+                  items
+                    .map((s) => {
+                      const key = 'hist:' + s.favoriteId
+                      cardIndex.set(key, { item: s, favoriteId: s.favoriteId, isFavTab: false })
+                      return renderCard(key, s, {
+                        isFavTab: false,
+                        starred: favIds.has(s.favoriteId),
+                        live: liveMap.get(s.favoriteId) || null,
+                      })
+                    })
+                    .join('') +
+                  '</div>'
+                : ''
+
+              return (
+                '<section class="agent-group">' +
+                '<button class="agent-group-head" type="button" data-toggle-agent-group="' +
+                escapeHtml(agentKey) +
+                '" aria-expanded="' +
+                String(isOpen) +
+                '">' +
+                '<span>' +
+                escapeHtml(formatAgentLabel(agentKey)) +
+                '</span>' +
+                '<span class="agent-group-right">' +
+                '<span class="agent-count-pill num">' +
+                items.length +
+                '</span>' +
+                '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="transform:rotate(' +
+                (isOpen ? '0' : '-90') +
+                'deg);transition:transform 140ms ease-out" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>' +
+                '</span>' +
+                '</button>' +
+                cardsHtml +
+                '</section>'
+              )
+            })
+            .join('')
+
+          els.list.innerHTML = filterStrip + remoteHint + groupsHtml
+        }
+
+        function renderAll() {
+          renderServerBar()
+          renderViewTabs()
+          updateSearchPlaceholder()
+          renderList()
+          renderMenu()
+        }
+
+        function applySnapshot(snap) {
+          if (!snap || typeof snap !== 'object') return
+          state.hosts = Array.isArray(snap.hosts) ? snap.hosts : []
+          state.workspaces = Array.isArray(snap.workspaces) ? snap.workspaces : []
+          state.activeHostKey = snap.activeHostKey || 'local'
+          state.activeWorkspaceId = snap.activeWorkspaceId || null
+          state.activeWorkspaceName = snap.activeWorkspaceName || null
+          state.favorites = Array.isArray(snap.favorites) ? snap.favorites : []
+          state.liveSessions = Array.isArray(snap.liveSessions) ? snap.liveSessions : []
+          state.historySessions = Array.isArray(snap.historySessions) ? snap.historySessions : []
+          state.updatedAt = snap.updatedAt || Date.now()
+          state.loading = false
+
+          if (
+            state.selectedHost !== 'all' &&
+            !state.hosts.some((h) => h.key === state.selectedHost)
+          ) {
+            state.selectedHost = 'all'
+          }
+          renderAll()
+        }
+
+        async function toggleExpandCard(cardKey) {
+          if (state.expandedKey === cardKey) {
+            state.expandedKey = null
+            renderList()
+            return
+          }
+          const entry = cardIndex.get(cardKey)
+          if (!entry) return
+          state.expandedKey = cardKey
+          state.handoffKey = null
+          if (!state.previewCache.has(cardKey)) {
+            state.previewLoadingKey = cardKey
+            renderList()
+            try {
+              const res = await window.orca.plugin.request('sessions.preview', entry.item)
+              if (res && res.ok) state.previewCache.set(cardKey, res)
+            } catch {}
+            state.previewLoadingKey = null
+          }
+          renderList()
+        }
+
+        function openHandoffDrawer(cardKey) {
+          if (state.handoffKey === cardKey) {
+            state.handoffKey = null
+            renderList()
+            return
+          }
+          const entry = cardIndex.get(cardKey)
+          if (!entry) return
+          const item = entry.item
+          const agents = getHostInstalledAgents(item.hostKey)
+          const remembered = state.lastHandoffAgentByHost[item.hostKey]
+          const defaultAgent =
+            (remembered && agents.some((a) => a.id === remembered) && remembered) ||
+            agents.find((a) => a.id === item.agent)?.id ||
+            agents.find((a) => a.isDefault)?.id ||
+            agents[0]?.id ||
+            'codex'
+
+          const hostWorkspaces = getHostWorkspaces(item.hostKey)
+          const matchedWs =
+            hostWorkspaces.find((w) => w.id === item.workspaceId) ||
+            hostWorkspaces.find((w) => w.name === item.workspaceName) ||
+            hostWorkspaces.find((w) => w.id === state.activeWorkspaceId) ||
+            hostWorkspaces[0]
+
+          state.handoffKey = cardKey
+          state.expandedKey = null
+          state.editingNoteId = null
+          state.handoffTargetAgent = defaultAgent
+          state.handoffWorkspaceId = matchedWs?.id || ''
+          state.handoffExtra = ''
+          state.handoffSubmitting = false
+          renderList()
+        }
+
+        async function runResume(cardKey, mode) {
+          const entry = cardIndex.get(cardKey)
+          if (!entry) return
+          showToast(mode === 'current-folder' ? '正在当前工作区恢复…' : '正在恢复会话…')
+          try {
+            const res = await window.orca.plugin.request('favorites.open', {
+              session: entry.item,
+              mode,
+            })
+            showToast(res?.message || (res?.ok ? '已恢复会话' : '恢复失败'))
+          } catch (err) {
+            showToast('恢复失败：' + (err?.message || '未知错误'))
+          }
+        }
+
+        async function runToggleStar(cardKey) {
+          const entry = cardIndex.get(cardKey)
+          if (!entry) return
+          const existing = state.favorites.find((f) => f.id === entry.favoriteId)
+          if (existing) {
+            const res = await window.orca.plugin.request('favorites.remove', { id: existing.id })
+            if (Array.isArray(res?.favorites)) {
+              state.favorites = res.favorites
+              if (state.editingNoteId === existing.id) state.editingNoteId = null
+              renderAll()
+              showToast('已取消收藏')
+            }
+          } else {
+            const res = await window.orca.plugin.request('favorites.toggle', { session: entry.item })
+            if (Array.isArray(res?.favorites)) {
+              state.favorites = res.favorites
+              renderAll()
+              showToast('已收藏 [' + entry.item.hostLabel + '] ' + entry.item.title)
+            }
+          }
+        }
+
+        async function runRemoteSearch(force) {
+          const q = state.query.trim()
+          if (!q || state.selectedView !== 'history') return
+          if (!force && state.remoteSearchQuery === q && state.remoteSearchHost === state.selectedHost) {
+            return
+          }
+          const mySeq = ++searchSeq
+          state.searching = true
+          state.remoteSearchError = null
+          renderList()
+          try {
+            const res = await window.orca.plugin.request('sessions.search', {
+              query: q,
+              hostKey: state.selectedHost,
+            })
+            if (mySeq !== searchSeq) return
+            state.remoteSearchResults = Array.isArray(res?.results) ? res.results : []
+            state.remoteSearchQuery = q
+            state.remoteSearchHost = state.selectedHost
+            state.remoteSearchError = res?.error || null
+          } catch (err) {
+            if (mySeq !== searchSeq) return
+            state.remoteSearchResults = []
+            state.remoteSearchQuery = q
+            state.remoteSearchHost = state.selectedHost
+            state.remoteSearchError = err?.message || '搜索失败'
+          } finally {
+            if (mySeq === searchSeq) {
+              state.searching = false
+              renderList()
+            }
+          }
+        }
+
+        function scheduleSearch() {
+          clearTimeout(searchTimer)
+          if (state.selectedView !== 'history') return
+          const q = state.query.trim()
+          if (!q) {
+            state.remoteSearchResults = null
+            state.remoteSearchQuery = ''
+            state.searching = false
+            renderList()
+            return
+          }
+          searchTimer = setTimeout(() => void runRemoteSearch(false), 260)
+        }
+
+        async function refreshNow() {
+          els.refreshBtn.classList.add('spinning')
+          try {
+            const snap = await window.orca.plugin.request('state.refresh')
+            applySnapshot(snap)
+            if (state.selectedView === 'history' && state.query.trim()) {
+              void runRemoteSearch(true)
+            }
+          } catch (err) {
+            showToast('刷新失败：' + (err?.message || '未知错误'))
+          } finally {
+            els.refreshBtn.classList.remove('spinning')
+          }
+        }
+
+        // --- DOM Events ---
+
+        els.serverBar.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-host]')
+          if (!btn) return
+          state.selectedHost = btn.getAttribute('data-host') || 'all'
+          state.menu = null
+          renderAll()
+          if (state.selectedView === 'history' && state.query.trim()) {
+            void runRemoteSearch(true)
+          }
+        })
+
+        els.viewTabs.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-view]')
+          if (!btn) return
+          state.selectedView = btn.getAttribute('data-view') || 'favorites'
+          state.editingNoteId = null
+          state.handoffKey = null
+          state.expandedKey = null
+          state.menu = null
+          renderAll()
+          if (state.selectedView === 'history' && state.query.trim()) {
+            void runRemoteSearch(false)
+          }
+        })
+
+        els.searchInput.addEventListener('input', () => {
+          state.query = els.searchInput.value
+          updateSearchPlaceholder()
+          renderList()
+          scheduleSearch()
+        })
+
+        els.searchInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' && state.selectedView === 'history' && state.query.trim()) {
+            clearTimeout(searchTimer)
+            void runRemoteSearch(true)
+          }
+        })
+
+        els.searchClear.addEventListener('click', () => {
+          state.query = ''
+          els.searchInput.value = ''
+          state.remoteSearchResults = null
+          state.remoteSearchQuery = ''
+          updateSearchPlaceholder()
+          renderList()
+          els.searchInput.focus()
+        })
+
+        els.refreshBtn.addEventListener('click', () => void refreshNow())
+
+        els.list.addEventListener('click', async (e) => {
+          const multiBtn = e.target.closest('[data-multi-filter]')
+          if (multiBtn) {
+            state.multiTurnOnly = multiBtn.getAttribute('data-multi-filter') === 'multi'
+            renderAll()
+            return
+          }
+
+          const groupBtn = e.target.closest('[data-toggle-agent-group]')
+          if (groupBtn) {
+            const ag = groupBtn.getAttribute('data-toggle-agent-group')
+            if (ag) {
+              if (state.expandedAgentGroups.has(ag)) state.expandedAgentGroups.delete(ag)
+              else state.expandedAgentGroups.add(ag)
+              renderList()
+            }
+            return
+          }
+
+          const jumpBtn = e.target.closest('[data-jump-view]')
+          if (jumpBtn) {
+            state.selectedView = jumpBtn.getAttribute('data-jump-view') || 'active'
+            renderAll()
+            return
+          }
+
+          const resumeBtn = e.target.closest('[data-resume-folder]')
+          if (resumeBtn) {
+            await runResume(resumeBtn.getAttribute('data-resume-folder'), 'folder')
+            return
+          }
+
+          const handoffOpenBtn = e.target.closest('[data-handoff-open]')
+          if (handoffOpenBtn) {
+            openHandoffDrawer(handoffOpenBtn.getAttribute('data-handoff-open'))
+            return
+          }
+
+          const handoffAgentBtn = e.target.closest('[data-handoff-agent]')
+          if (handoffAgentBtn) {
+            state.handoffTargetAgent = handoffAgentBtn.getAttribute('data-handoff-agent') || ''
+            renderList()
+            return
+          }
+
+          if (e.target.closest('[data-handoff-cancel]')) {
+            state.handoffKey = null
+            renderList()
+            return
+          }
+
+          const expandBtn = e.target.closest('[data-expand-card]')
+          if (expandBtn) {
+            await toggleExpandCard(expandBtn.getAttribute('data-expand-card'))
+            return
+          }
+
+          const starBtn = e.target.closest('[data-toggle-star]')
+          if (starBtn) {
+            await runToggleStar(starBtn.getAttribute('data-toggle-star'))
+            return
+          }
+
+          const copyResumeBtn = e.target.closest('[data-copy-resume]')
+          if (copyResumeBtn) {
+            const key = copyResumeBtn.getAttribute('data-copy-resume')
+            const entry = cardIndex.get(key)
+            if (!entry) return
+            const cached = state.previewCache.get(key)
+            const cmd =
+              cached?.resumeCommand ||
+              buildResumeCommandLocal(
+                entry.item.agent,
+                entry.item.resumableSessionId || entry.item.sessionId,
+                entry.item.cwd,
+              )
+            await copyText(cmd, '已复制恢复命令')
+            return
+          }
+
+          if (e.target.closest('[data-note-cancel]')) {
+            state.editingNoteId = null
+            renderList()
+            return
+          }
+
+          const menuBtn = e.target.closest('[data-menu-open]')
+          if (menuBtn) {
+            const cardKey = menuBtn.getAttribute('data-menu-open')
+            const rect = menuBtn.getBoundingClientRect()
+            state.menu = { cardKey, x: rect.left, y: rect.bottom }
+            renderMenu()
+            return
+          }
+        })
+
+        els.list.addEventListener('change', (e) => {
+          if (e.target.matches('[data-handoff-ws]')) {
+            state.handoffWorkspaceId = e.target.value
+          } else if (e.target.matches('[data-handoff-surface]')) {
+            state.handoffSurface = e.target.value === 'terminal' ? 'terminal' : 'chat'
+          }
+        })
+
+        els.list.addEventListener('input', (e) => {
+          if (e.target.matches('[data-handoff-extra]')) {
+            state.handoffExtra = e.target.value
+          }
+        })
+
+        els.list.addEventListener('submit', async (e) => {
+          const noteForm = e.target.closest('[data-note-form]')
+          if (noteForm) {
+            e.preventDefault()
+            const id = noteForm.getAttribute('data-note-form')
+            const input = noteForm.querySelector('.field-input')
+            const note = input ? input.value : ''
+            const res = await window.orca.plugin.request('favorites.update', { id, note })
+            if (Array.isArray(res?.favorites)) {
+              state.favorites = res.favorites
+              state.editingNoteId = null
+              renderAll()
+              showToast(note.trim() ? '备注已保存' : '备注已清除')
+            }
+            return
+          }
+
+          const handoffForm = e.target.closest('[data-handoff-form]')
+          if (handoffForm) {
+            e.preventDefault()
+            const cardKey = handoffForm.getAttribute('data-handoff-form')
+            const entry = cardIndex.get(cardKey)
+            if (!entry || state.handoffSubmitting) return
+            state.handoffSubmitting = true
+            state.lastHandoffAgentByHost[entry.item.hostKey] = state.handoffTargetAgent
+            renderList()
+            try {
+              const res = await window.orca.plugin.request('sessions.handoff', {
+                session: entry.item,
+                targetAgent: state.handoffTargetAgent,
+                targetWorkspaceId: state.handoffWorkspaceId || null,
+                surface: state.handoffSurface,
+                extraInstruction: state.handoffExtra,
+              })
+              state.handoffSubmitting = false
+              if (res?.ok) {
+                state.handoffKey = null
+                renderList()
+                showToast(res.message || '交接已发起')
+              } else {
+                renderList()
+                showToast(res?.message || '交接失败')
+              }
+            } catch (err) {
+              state.handoffSubmitting = false
+              renderList()
+              showToast('交接失败：' + (err?.message || '未知错误'))
+            }
+          }
+        })
+
+        els.menuHost.addEventListener('click', async (e) => {
+          if (e.target.closest('[data-menu-close]')) {
+            state.menu = null
+            renderMenu()
+            return
+          }
+          const btn = e.target.closest('[data-menu-act]')
+          if (!btn || !state.menu) return
+          const act = btn.getAttribute('data-menu-act')
+          const cardKey = state.menu.cardKey
+          const entry = cardIndex.get(cardKey)
+          state.menu = null
+          renderMenu()
+          if (!entry) return
+
+          if (act === 'resume-folder') {
+            await runResume(cardKey, 'folder')
+          } else if (act === 'resume-current') {
+            await runResume(cardKey, 'current-folder')
+          } else if (act === 'handoff') {
+            openHandoffDrawer(cardKey)
+          } else if (act === 'expand') {
+            await toggleExpandCard(cardKey)
+          } else if (act === 'copy-resume') {
+            const cached = state.previewCache.get(cardKey)
+            const cmd =
+              cached?.resumeCommand ||
+              buildResumeCommandLocal(
+                entry.item.agent,
+                entry.item.resumableSessionId || entry.item.sessionId,
+                entry.item.cwd,
+              )
+            await copyText(cmd, '已复制恢复命令')
+          } else if (act === 'copy-id') {
+            await copyText(entry.item.resumableSessionId || entry.item.sessionId, '已复制会话 ID')
+          } else if (act === 'toggle-star') {
+            await runToggleStar(cardKey)
+          } else if (act === 'pin') {
+            const fav = state.favorites.find((f) => f.id === entry.favoriteId)
+            if (!fav) return
+            const res = await window.orca.plugin.request('favorites.update', {
+              id: fav.id,
+              pinned: !fav.pinned,
+            })
+            if (Array.isArray(res?.favorites)) {
+              state.favorites = res.favorites
+              renderAll()
+              showToast(fav.pinned ? '已取消置顶' : '已置顶收藏')
+            }
+          } else if (act === 'note') {
+            const fav = state.favorites.find((f) => f.id === entry.favoriteId)
+            if (!fav) return
+            state.editingNoteId = fav.id
+            state.handoffKey = null
+            state.expandedKey = null
+            renderList()
+            const input = els.list.querySelector('[data-note-form] .field-input')
+            if (input) input.focus()
+          }
+        })
+
+        document.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape' && state.menu) {
+            state.menu = null
+            renderMenu()
+          }
+        })
+
+        // --- Orca Bridge ---
+
+        function reportVisibility() {
+          if (!window.orca?.plugin) return
+          window.orca.plugin
+            .request('panel.visibility', { visible: !document.hidden })
+            .catch(() => {})
+        }
+
+        document.addEventListener('visibilitychange', reportVisibility)
+
+        async function init() {
+          if (!window.orca?.plugin) {
+            state.loading = false
+            renderAll()
+            return
+          }
+
+          window.orca.plugin.on('panel.ping', (payload) => {
+            if (payload && typeof payload.nonce === 'string') {
+              window.orca.plugin.request('panel.pong', { nonce: payload.nonce }).catch(() => {})
+            }
+          })
+
+          window.orca.plugin.on('state.updated', (snap) => {
+            applySnapshot(snap)
+          })
+
+          window.orca.plugin.on('state.changed', async () => {
+            try {
+              const snap = await window.orca.plugin.request('state.get')
+              applySnapshot(snap)
+            } catch {}
+          })
+
+          reportVisibility()
+
+          try {
+            const snap = await window.orca.plugin.request('state.get')
+            applySnapshot(snap)
+          } catch (err) {
+            state.loading = false
+            renderAll()
+            showToast('加载失败：' + (err?.message || '未知错误'))
+          }
+        }
+
+        void init()
+      })()
+    </script>
+  </body>
+</html>

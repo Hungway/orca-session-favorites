@@ -1,0 +1,168 @@
+export type HostKind = 'local' | 'environment' | 'ssh'
+
+export interface InstalledAgentInfo {
+  id: string
+  name: string
+  isDefault?: boolean
+}
+
+export interface HostInfo {
+  /** Stable key used to scope favorites: 'local', 'env:<id>', or 'ssh:<id>' */
+  key: string
+  /** Display name shown in server tabs, e.g. '本机 Mac' or 'Remote server' */
+  label: string
+  /** Raw machine/host name when different from label */
+  detail?: string | null
+  kind: HostKind
+  /** CLI selector value passed to `--environment <selector>` for remote environments */
+  envSelector: string | null
+  /** Associated workspace hostId prefix in Orca (`local`, `runtime:<id>`, `ssh:<id>`) */
+  workspaceHostId: string
+  /** Whether the host is currently reachable */
+  online: boolean
+  /** Indexed historical session count from `orca search --index-status` when known */
+  indexedSessionCount?: number | null
+  /** Installed agent CLIs on this host (for handoff target picker) */
+  installedAgents?: InstalledAgentInfo[]
+}
+
+export type SessionSourceKind = 'live-chat' | 'live-terminal' | 'history'
+
+export interface SessionRecord {
+  /** Stable key scoped by server: `<hostKey>::<agent>::<sessionId>` */
+  favoriteId: string
+  hostKey: string
+  hostLabel: string
+  envSelector: string | null
+  /** Primary session identifier (complete parent orcaSessionId when known, else provider sessionId) */
+  sessionId: string
+  /** Orca structured conversation id, when available */
+  orcaSessionId: string | null
+  /** Latest provider native session id to pass to `agent.resume` / CLI resume */
+  resumableSessionId?: string | null
+  /** All underlying provider nativeIds merged into this complete conversation */
+  chainIds?: string[]
+  /** Live terminal handle when backed by an open terminal */
+  terminalId: string | null
+  sourceKind: SessionSourceKind
+  agent: string
+  title: string
+  workspaceId: string | null
+  workspaceName: string | null
+  cwd: string | null
+  branch: string | null
+  snippet: string | null
+  state: 'working' | 'blocked' | 'waiting' | 'done' | 'history'
+  running: boolean
+  messageCount: number | null
+  turnCount?: number | null
+  updatedAt: number
+}
+
+export interface FavoriteItem {
+  id: string
+  hostKey: string
+  hostLabel: string
+  envSelector: string | null
+  sessionId: string
+  orcaSessionId: string | null
+  resumableSessionId?: string | null
+  terminalId: string | null
+  sourceKind: SessionSourceKind
+  agent: string
+  title: string
+  customTitle: string | null
+  note: string | null
+  workspaceId: string | null
+  workspaceName: string | null
+  cwd: string | null
+  branch: string | null
+  snippet: string | null
+  messageCount?: number | null
+  turnCount?: number | null
+  favoritedAt: number
+  updatedAt: number
+  pinned: boolean
+}
+
+export interface WorkspaceSnapshot {
+  id: string
+  kind: 'worktree' | 'folder'
+  name: string
+  project: string | null
+  projectId: string | null
+  path: string
+  branch: string | null
+  hostId: string | null
+}
+
+export interface PanelStateSnapshot {
+  hosts: HostInfo[]
+  workspaces: WorkspaceSnapshot[]
+  activeHostKey: string
+  activeWorkspaceId: string | null
+  activeWorkspaceName: string | null
+  favorites: FavoriteItem[]
+  liveSessions: SessionRecord[]
+  historySessions: SessionRecord[]
+  updatedAt: number
+}
+
+export interface SearchSessionsResponse {
+  query: string
+  hostKey: string
+  results: SessionRecord[]
+  error?: string | null
+}
+
+export interface OpenSessionResult {
+  ok: boolean
+  mode: 'terminal_focused' | 'session_resumed' | 'workspace_opened' | 'failed'
+  message: string
+}
+
+export interface TranscriptMessage {
+  role: 'user' | 'assistant'
+  text: string
+}
+
+export interface SessionPreviewResult {
+  ok: boolean
+  messages: TranscriptMessage[]
+  resumeCommand: string
+  cwd: string | null
+  branch: string | null
+  sessionId: string
+  error?: string | null
+}
+
+export interface HandoffRequest {
+  session: {
+    hostKey: string
+    hostLabel: string
+    envSelector?: string | null
+    sessionId: string
+    orcaSessionId?: string | null
+    sourceKind: string
+    agent: string
+    title: string
+    customTitle?: string | null
+    note?: string | null
+    workspaceId?: string | null
+    workspaceName?: string | null
+    cwd?: string | null
+    branch?: string | null
+    snippet?: string | null
+  }
+  targetAgent: string
+  targetWorkspaceId?: string | null
+  surface?: 'chat' | 'terminal'
+  extraInstruction?: string | null
+}
+
+export interface HandoffResult {
+  ok: boolean
+  message: string
+  outcomeKind?: string | null
+  terminalId?: string | null
+}

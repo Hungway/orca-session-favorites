@@ -1,0 +1,401 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import {
+  buildCliWorktreeSelector,
+  buildFavoriteId,
+  buildHandoffPrompt,
+  buildResumeCommand,
+  buildStatusBarTooltip,
+  collapseSearchHits,
+  countFavoritesByHost,
+  deduplicateSessions,
+  filterByHostAndQuery,
+  formatStatusBarText,
+  matchTerminalHandle,
+  mergeCompleteAndCliSessions,
+  normalizeHostKeyFromWorkspaceHostId,
+  normalizeHosts,
+  parseStoredFavorites,
+  resolveDesktopWorkspaceId,
+  syncFavoritesWithLiveSessions,
+  toggleFavoriteInList,
+  updateFavoriteInList,
+} from '../src/model.ts'
+import type { SessionRecord, WorkspaceSnapshot } from '../src/types.ts'
+
+function makeSession(overrides: Partial<SessionRecord> = {}): SessionRecord {
+  const hostKey = overrides.hostKey ?? 'local'
+  const agent = overrides.agent ?? 'codex'
+  const sessionId = overrides.sessionId ?? 'sess-001'
+  return {
+    favoriteId: buildFavoriteId(hostKey, agent, sessionId),
+    hostKey,
+    hostLabel: overrides.hostLabel ?? (hostKey === 'local' ? '本机 Mac' : 'LinuxBox'),
+    envSelector: overrides.envSelector ?? (hostKey === 'local' ? null : 'LinuxBox'),
+    sessionId,
+    orcaSessionId: overrides.orcaSessionId !== undefined ? overrides.orcaSessionId : sessionId,
+    resumableSessionId: overrides.resumableSessionId ?? null,
+    chainIds: overrides.chainIds,
+    terminalId: overrides.terminalId ?? null,
+    sourceKind: overrides.sourceKind ?? 'live-chat',
+    agent,
+    title: overrides.title ?? '排查部署问题',
+    workspaceId: overrides.workspaceId ?? 'folder:ws-1',
+    workspaceName: overrides.workspaceName ?? 'tasks',
+    cwd: overrides.cwd ?? '/Users/dev/project',
+    branch: overrides.branch ?? null,
+    snippet: overrides.snippet ?? null,
+    state: overrides.state ?? 'done',
+    running: overrides.running ?? true,
+    messageCount: overrides.messageCount ?? null,
+    turnCount: overrides.turnCount ?? null,
+    updatedAt: overrides.updatedAt ?? 1_700_000_000_000,
+  }
+}
+
+describe('host normalization & scoping', () => {
+  it('normalizes local, remote environment, and connected ssh hosts', () => {
+    const hosts = normalizeHosts([
+      { kind: 'local', id: 'local', platform: 'darwin', machineName: 'Dev Mac' },
+      { kind: 'ssh', id: 'ssh-off', name: 'offline-box', connected: false },
+      { kind: 'ssh', id: 'ssh-on', name: 'build-box', connected: true },
+      { kind: 'environment', id: 'env-uuid-1', name: 'LinuxBox' },
+    ])
+    assert.equal(hosts.length, 3)
+    assert.deepEqual(
+      hosts.map((h) => ({ key: h.key, label: h.label, envSelector: h.envSelector })),
+      [
+        { key: 'local', label: '本机 Mac', envSelector: null },
+        { key: 'ssh:ssh-on', label: 'build-box', envSelector: null },
+        { key: 'env:env-uuid-1', label: 'LinuxBox', envSelector: 'LinuxBox' },
+      ],
+    )
+  })
+
+  it('maps workspace hostIds to canonical hostKeys', () => {
+    assert.equal(normalizeHostKeyFromWorkspaceHostId(null), 'local')
+    assert.equal(normalizeHostKeyFromWorkspaceHostId('local'), 'local')
+    assert.equal(normalizeHostKeyFromWorkspaceHostId('runtime:abc-123'), 'env:abc-123')
+    assert.equal(normalizeHostKeyFromWorkspaceHostId('ssh:node-1'), 'ssh:node-1')
+  })
+
+  it('isolates identical sessionIds across different servers', () => {
+    const macSession = makeSession({ hostKey: 'local', hostLabel: '本机 Mac', sessionId: 'same-id' })
+    const linuxSession = makeSession({
+      hostKey: 'env:remote-1',
+      hostLabel: 'LinuxBox',
+      envSelector: 'LinuxBox',
+      sessionId: 'same-id',
+    })
+    assert.notEqual(macSession.favoriteId, linuxSession.favoriteId)
+
+    let favs = toggleFavoriteInList([], macSession, 100).favorites
+    favs = toggleFavoriteInList(favs, linuxSession, 200).favorites
+    assert.equal(favs.length, 2)
+    assert.equal(filterByHostAndQuery(favs, 'local', '').length, 1)
+    assert.equal(filterByHostAndQuery(favs, 'env:remote-1', '').length, 1)
+    assert.equal(filterByHostAndQuery(favs, 'all', '').length, 2)
+  })
+})
+
+describe('favorites lifecycle, pinning, notes, and storage', () => {
+  it('toggles, pins, annotates, and round-trips through storage parser', () => {
+    const s1 = makeSession({ sessionId: 's1', title: '会话 A' })
+    const s2 = makeSession({ sessionId: 's2', title: '会话 B' })
+
+    const r1 = toggleFavoriteInList([], s1, 1000)
+    assert.equal(r1.added, true)
+    const r2 = toggleFavoriteInList(r1.favorites, s2, 2000)
+    assert.equal(r2.favorites[0].sessionId, 's2')
+
+    // Pin s1 -> moves ahead of newer s2
+    const pinned = updateFavoriteInList(r2.favorites, s1.favoriteId, {
+      pinned: true,
+      note: '重要排障记录',
+    })
+    assert.equal(pinned[0].sessionId, 's1')
+    assert.equal(pinned[0].pinned, true)
+    assert.equal(pinned[0].note, '重要排障记录')
+
+    // Search by note works
+    assert.equal(filterByHostAndQuery(pinned, 'all', '排障').length, 1)
+
+    // Storage round-trip ignores corrupt entries and deduplicates
+    const reparsed = parseStoredFavorites([...pinned, pinned[0], null, { bad: true }])
+    assert.equal(reparsed.length, 2)
+    assert.equal(reparsed[0].id, s1.favoriteId)
+
+    // Toggle again removes s1
+    const r3 = toggleFavoriteInList(reparsed, s1, 3000)
+    assert.equal(r3.added, false)
+    assert.equal(r3.favorites.length, 1)
+    assert.equal(r3.favorites[0].sessionId, 's2')
+  })
+
+  it('syncs fresh terminal handles and titles into existing favorites', () => {
+    const hist = makeSession({
+      sessionId: 's1',
+      sourceKind: 'history',
+      terminalId: null,
+      title: '旧标题',
+      updatedAt: 1000,
+    })
+    const { favorites } = toggleFavoriteInList([], hist, 1000)
+    const live = makeSession({
+      sessionId: 's1',
+      sourceKind: 'live-terminal',
+      terminalId: 'term_xyz',
+      title: '新标题',
+      updatedAt: 5000,
+    })
+    const synced = syncFavoritesWithLiveSessions(favorites, [live])
+    assert.equal(synced[0].terminalId, 'term_xyz')
+    assert.equal(synced[0].title, '新标题')
+    assert.equal(synced[0].updatedAt, 5000)
+  })
+})
+
+describe('workspace & terminal matching', () => {
+  const workspaces: WorkspaceSnapshot[] = [
+    {
+      id: 'folder:local-11111111',
+      kind: 'folder',
+      name: 'tasks',
+      project: null,
+      projectId: null,
+      path: '/Users/dev/Orca',
+      branch: null,
+      hostId: 'local',
+    },
+    {
+      id: 'runtime:env-1::folder:remote-22222222',
+      kind: 'folder',
+      name: 'dashboard',
+      project: 'server',
+      projectId: 'p-remote',
+      path: '/home/dev/server',
+      branch: null,
+      hostId: 'runtime:env-1',
+    },
+  ]
+
+  it('matches remote workspace by UUID tail, path prefix, or name within the same host only', () => {
+    const byTail = resolveDesktopWorkspaceId(
+      workspaces,
+      'env:env-1',
+      'folder:remote-22222222',
+      'dashboard',
+      null,
+    )
+    assert.equal(byTail?.id, 'runtime:env-1::folder:remote-22222222')
+
+    const bySubPath = resolveDesktopWorkspaceId(
+      workspaces,
+      'env:env-1',
+      null,
+      null,
+      '/home/dev/server/subapp',
+    )
+    assert.equal(bySubPath?.name, 'dashboard')
+
+    // Never crosses host boundaries
+    const wrongHost = resolveDesktopWorkspaceId(
+      workspaces,
+      'local',
+      'folder:remote-22222222',
+      'dashboard',
+      '/home/dev/server',
+    )
+    assert.equal(wrongHost, null)
+  })
+
+  it('matches live terminal handle by worktreeId, title, and agent', () => {
+    const handle = matchTerminalHandle(
+      [
+        {
+          handle: 'term_dead',
+          worktreeId: 'folder:ws-1',
+          title: '会话收藏开发',
+          agentIdentity: 'antigravity',
+          verdict: 'exited',
+        },
+        {
+          handle: 'term_live',
+          worktreeId: 'folder:ws-1',
+          title: '会话收藏开发',
+          agentIdentity: 'antigravity',
+          verdict: 'live',
+        },
+      ],
+      'folder:ws-1',
+      '会话收藏开发',
+      'antigravity',
+    )
+    assert.equal(handle, 'term_live')
+  })
+
+  it('deduplicates sessions preferring live over history and builds status bar summary', () => {
+    const h = makeSession({ sourceKind: 'history', running: false, terminalId: null, updatedAt: 100 })
+    const l = makeSession({ sourceKind: 'live-terminal', running: true, terminalId: 'term_1', updatedAt: 90 })
+    const merged = deduplicateSessions([h, l])
+    assert.equal(merged.length, 1)
+    assert.equal(merged[0].running, true)
+    assert.equal(merged[0].terminalId, 'term_1')
+
+    const hosts = normalizeHosts([
+      { kind: 'local', id: 'local', platform: 'darwin' },
+      { kind: 'environment', id: 'env-1', name: 'LinuxBox' },
+    ])
+    const fav1 = toggleFavoriteInList([], l, 100).favorites
+    const fav2 = toggleFavoriteInList(
+      fav1,
+      makeSession({ hostKey: 'env:env-1', hostLabel: 'LinuxBox', sessionId: 'r-1' }),
+      200,
+    ).favorites
+    assert.deepEqual(countFavoritesByHost(fav2), { all: 2, local: 1, 'env:env-1': 1 })
+    assert.equal(formatStatusBarText(2), '收藏 2')
+    const tip = buildStatusBarTooltip(fav2, hosts)
+    assert.match(tip, /本机 Mac 1/)
+    assert.match(tip, /LinuxBox 1/)
+  })
+})
+
+describe('resume command, cli worktree selector & handoff prompt', () => {
+  it('builds per-agent resume commands with shell-safe cwd', () => {
+    assert.equal(buildResumeCommand('codex', 'abc-123'), 'codex resume abc-123')
+    assert.equal(buildResumeCommand('dsh', 'abc-123'), 'dsh --resume abc-123')
+    assert.equal(
+      buildResumeCommand('claude', 'abc-123', '/Users/dev/my project'),
+      "cd '/Users/dev/my project' && claude --resume abc-123",
+    )
+  })
+
+  it('strips remote runtime prefix for CLI worktree selector', () => {
+    const sel = buildCliWorktreeSelector(
+      {
+        id: 'runtime:env-1::folder:remote-22222222',
+        kind: 'folder',
+        name: 'dashboard',
+        project: 'server',
+        projectId: 'p-1',
+        path: '/home/dev/server',
+        branch: null,
+        hostId: 'runtime:env-1',
+      },
+      null,
+      null,
+      null,
+    )
+    assert.equal(sel, 'folder:remote-22222222')
+  })
+
+  it('builds structured handoff prompt with recent turns and extra instruction', () => {
+    const prompt = buildHandoffPrompt({
+      title: '排障任务',
+      agent: 'dsh',
+      hostLabel: 'LinuxBox',
+      sessionId: 'sess-99',
+      workspaceName: 'dashboard',
+      cwd: '/home/dev/server',
+      note: '重点看网络配置',
+      messages: [
+        { role: 'user', text: '帮我查一下端口' },
+        { role: 'assistant', text: '已确认 8080 端口正常监听。' },
+      ],
+      extraInstruction: '继续优化配置文件',
+    })
+    assert.match(prompt, /排障任务/)
+    assert.match(prompt, /LinuxBox/)
+    assert.match(prompt, /重点看网络配置/)
+    assert.match(prompt, /帮我查一下端口/)
+    assert.match(prompt, /继续优化配置文件/)
+  })
+
+  it('collapses split provider fragments into one complete multi-turn conversation', () => {
+    const complete = makeSession({
+      sessionId: 'parent-conv-1',
+      orcaSessionId: 'parent-conv-1',
+      resumableSessionId: 'native-turn-3',
+      chainIds: ['native-turn-1', 'native-turn-2', 'native-turn-3'],
+      agent: 'antigravity',
+      title: '完整多轮对话',
+      turnCount: 15,
+      messageCount: 34,
+      running: false,
+      sourceKind: 'history',
+      updatedAt: 5000,
+    })
+    const nativeIdToParent = new Map<string, SessionRecord>([
+      ['parent-conv-1', complete],
+      ['native-turn-1', complete],
+      ['native-turn-2', complete],
+      ['native-turn-3', complete],
+    ])
+
+    // Raw CLI history contains two old split fragments + one unrelated standalone CLI session
+    const frag1 = makeSession({
+      sessionId: 'native-turn-1',
+      orcaSessionId: null,
+      agent: 'antigravity',
+      title: '碎片1',
+      messageCount: 2,
+      running: false,
+      sourceKind: 'history',
+      updatedAt: 1000,
+    })
+    const frag2 = makeSession({
+      sessionId: 'native-turn-2',
+      orcaSessionId: null,
+      agent: 'antigravity',
+      title: '碎片2',
+      messageCount: 4,
+      running: false,
+      sourceKind: 'history',
+      updatedAt: 2000,
+    })
+    const standalone = makeSession({
+      sessionId: 'cli-only-99',
+      orcaSessionId: null,
+      agent: 'dsh',
+      title: '终端独立会话',
+      messageCount: 10,
+      running: false,
+      sourceKind: 'history',
+      updatedAt: 4000,
+    })
+
+    const merged = mergeCompleteAndCliSessions(
+      [complete],
+      [frag1, frag2, standalone],
+      [],
+      nativeIdToParent,
+    )
+    assert.equal(merged.length, 2)
+    assert.equal(merged[0].sessionId, 'parent-conv-1')
+    assert.equal(merged[0].resumableSessionId, 'native-turn-3')
+    assert.equal(merged[0].turnCount, 15)
+    assert.equal(merged[1].sessionId, 'cli-only-99')
+
+    // Search hits pointing to different fragments collapse into the single parent conversation
+    const searchCollapsed = collapseSearchHits([frag1, frag2], nativeIdToParent)
+    assert.equal(searchCollapsed.length, 1)
+    assert.equal(searchCollapsed[0].sessionId, 'parent-conv-1')
+    assert.equal(searchCollapsed[0].resumableSessionId, 'native-turn-3')
+  })
+
+  it('includes opening user message and recent tail in long handoff prompts', () => {
+    const messages = Array.from({ length: 12 }, (_, idx) => ({
+      role: (idx % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+      text: idx === 0 ? '最初目标：搭建完整监控面板' : `第 ${idx + 1} 条对话内容`,
+    }))
+    const prompt = buildHandoffPrompt({
+      title: '长对话',
+      agent: 'antigravity',
+      hostLabel: '本机 Mac',
+      sessionId: 'parent-1',
+      messages,
+    })
+    assert.match(prompt, /最初目标：搭建完整监控面板/)
+    assert.match(prompt, /第 12 条对话内容/)
+  })
+})
