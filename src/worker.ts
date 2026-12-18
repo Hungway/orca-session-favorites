@@ -5,6 +5,7 @@ import {
   loadCompleteSessionsFromHostStore,
   readFullTranscriptFromHostStore,
 } from './session-store.ts'
+import { jumpToOrcaAgentHistory } from './history-jump.ts'
 import {
   buildCliWorktreeSelector,
   buildFavoriteId,
@@ -756,6 +757,33 @@ export default function activate(orca: OrcaWorkerApi) {
       return { ok: false, message: '无效交接参数' } as any
     }
     return (await handoffSessionToAgent(input as HandoffRequest)) as any
+  })
+
+  orca.panels.handle('sessions.jumpHistory', async (input: any) => {
+    const title = typeof input?.title === 'string' ? input.title : ''
+    const hostKey = typeof input?.hostKey === 'string' && input.hostKey ? input.hostKey : 'local'
+    const host = hosts.find((h) => h.key === hostKey) ?? null
+    const hostLabel =
+      typeof input?.hostLabel === 'string' && input.hostLabel ? input.hostLabel : host?.label ?? ''
+    const envSelector =
+      typeof input?.envSelector === 'string' && input.envSelector
+        ? input.envSelector
+        : host?.envSelector ?? null
+
+    if (!title.trim()) {
+      return { ok: false, reason: 'empty-title', message: '已复制，未能自动跳转' } as any
+    }
+
+    const res = await jumpToOrcaAgentHistory({
+      title,
+      hostKey,
+      hostLabel,
+      envSelector,
+    })
+    if (!res.ok) {
+      orca.log(`[jump-history] fallback to copy-only (${hostKey}): ${res.reason || 'unknown'}`)
+    }
+    return res as any
   })
 
   orca.panels.handle('panel.visibility', (input: any) => {

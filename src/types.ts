@@ -161,3 +161,18 @@ export interface HandoffResult {
   outcomeKind?: string | null
   terminalId?: string | null
 }
+
+export interface HistoryJumpRequest {
+  title: string
+  hostKey: string
+  hostLabel?: string | null
+  envSelector?: string | null
+}
+
+export interface HistoryJumpResult {
+  ok: boolean
+  reason?: string
+  message?: string
+  hostSwitched?: boolean
+  scopeSwitched?: boolean
+}

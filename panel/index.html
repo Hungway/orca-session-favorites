@@ -963,6 +963,7 @@
           handoffSubmitting: false,
           lastHandoffAgentByHost: {},
           editingNoteId: null,
+          jumpingTitle: false,
           menu: null, // { cardKey, x, y }
           multiTurnOnly: false,
           expandedAgentGroups: new Set(),
@@ -1156,23 +1157,60 @@
           return items.filter((x) => x.hostKey === hostKey).length
         }
 
-        async function copyText(text, label) {
+        async function copyTextRaw(text) {
           try {
             if (navigator.clipboard && navigator.clipboard.writeText) {
               await navigator.clipboard.writeText(text)
-              showToast(label || '已复制')
-              return
+              return true
             }
           } catch {}
-          const ta = document.createElement('textarea')
-          ta.value = text
-          ta.style.position = 'fixed'
-          ta.style.opacity = '0'
-          document.body.appendChild(ta)
-          ta.select()
-          document.execCommand('copy')
-          ta.remove()
+          try {
+            const ta = document.createElement('textarea')
+            ta.value = text
+            ta.style.position = 'fixed'
+            ta.style.opacity = '0'
+            document.body.appendChild(ta)
+            ta.select()
+            const ok = document.execCommand('copy')
+            ta.remove()
+            return ok !== false
+          } catch {
+            return false
+          }
+        }
+
+        async function copyText(text, label) {
+          await copyTextRaw(text)
           showToast(label || '已复制')
+        }
+
+        async function copyTitleAndJump(entry) {
+          const title = entry.item.title || entry.item.customTitle || ''
+          if (!title) return
+          // 1. Copy exact Orca original title first (must always succeed regardless of jump result)
+          await copyTextRaw(title)
+          if (state.jumpingTitle || !window.orca?.plugin) {
+            showToast('已复制，未能自动跳转')
+            return
+          }
+          state.jumpingTitle = true
+          try {
+            const res = await window.orca.plugin.request('sessions.jumpHistory', {
+              title,
+              hostKey: entry.item.hostKey || 'local',
+              hostLabel: entry.item.hostLabel || '',
+              envSelector: entry.item.envSelector || null,
+            })
+            if (res && res.ok) {
+              showToast('已复制并跳转到智能体会话历史')
+            } else {
+              showToast('已复制，未能自动跳转')
+            }
+          } catch {
+            showToast('已复制，未能自动跳转')
+          } finally {
+            state.jumpingTitle = false
+          }
         }
 
         function updateSearchPlaceholder() {
@@ -1535,7 +1573,7 @@
             '<button class="card-title-btn" type="button" data-copy-title="' +
             escapeHtml(cardKey) +
             '" title="' +
-            escapeHtml(displayTitle + '（点击复制标题）') +
+            escapeHtml(displayTitle + '（点击复制并在智能体历史搜索）') +
             '">' +
             (item.pinned ? '<span class="pin-mark" title="已置顶">' + ICONS.pin + '</span>' : '') +
             '<span class="card-title-text">' +
@@ -2103,7 +2141,7 @@
           if (copyTitleBtn) {
             const entry = cardIndex.get(copyTitleBtn.getAttribute('data-copy-title'))
             if (entry) {
-              await copyText(entry.item.title || entry.item.customTitle || '', '已复制标题，可到智能体历史搜索')
+              await copyTitleAndJump(entry)
             }
             return
           }
