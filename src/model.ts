@@ -7,35 +7,6 @@ import type {
   WorkspaceSnapshot,
 } from './types.ts'
 
-export const SUPPORTED_RESUME_AGENTS = new Set([
-  'claude',
-  'codebuddy',
-  'codex',
-  'qoder',
-  'qoder-cn',
-  'qwen-code',
-  'gemini',
-  'antigravity',
-  'opencode',
-  'opencode2',
-  'pi',
-  'mimo-code',
-  'droid',
-  'grok',
-  'devin',
-  'omp',
-  'prime-agent',
-  'copilot',
-  'cursor',
-  'kimi',
-  'muse',
-  'zcode',
-  'dsh',
-  'jcode',
-  'kiro',
-  'hermes',
-])
-
 export function buildFavoriteId(hostKey: string, agent: string, sessionId: string): string {
   return `${hostKey}::${agent.toLowerCase()}::${sessionId}`
 }
@@ -140,8 +111,11 @@ export function normalizeHosts(rawHosts: RawCliHost[]): HostInfo[] {
 }
 
 export function cleanTitle(raw: string | null | undefined, fallback = '未命名会话'): string {
-  const s = (raw ?? '').replace(/\s+/g, ' ').trim()
-  return s.length > 0 ? s.slice(0, 160) : fallback
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim()
+    if (trimmed.length > 0) return trimmed
+  }
+  return fallback
 }
 
 export function cleanSnippet(raw: string | null | undefined): string | null {
@@ -355,8 +329,6 @@ export function parseStoredFavorites(raw: unknown): FavoriteItem[] {
         typeof e.resumableSessionId === 'string' && e.resumableSessionId
           ? e.resumableSessionId
           : null,
-      resumeCommand:
-        typeof e.resumeCommand === 'string' && e.resumeCommand ? e.resumeCommand : null,
       terminalId: typeof e.terminalId === 'string' && e.terminalId ? e.terminalId : null,
       sourceKind,
       agent,
@@ -372,6 +344,10 @@ export function parseStoredFavorites(raw: unknown): FavoriteItem[] {
       snippet: typeof e.snippet === 'string' && e.snippet ? e.snippet : null,
       messageCount: typeof e.messageCount === 'number' ? e.messageCount : null,
       turnCount: typeof e.turnCount === 'number' ? e.turnCount : null,
+      createdAt:
+        typeof e.createdAt === 'number' && Number.isFinite(e.createdAt) && e.createdAt > 0
+          ? e.createdAt
+          : null,
       favoritedAt: typeof e.favoritedAt === 'number' && Number.isFinite(e.favoritedAt) ? e.favoritedAt : Date.now(),
       updatedAt: typeof e.updatedAt === 'number' && Number.isFinite(e.updatedAt) ? e.updatedAt : Date.now(),
       pinned: e.pinned === true,
@@ -396,7 +372,6 @@ export function sessionToFavorite(session: SessionRecord, now = Date.now()): Fav
     sessionId: session.sessionId,
     orcaSessionId: session.orcaSessionId,
     resumableSessionId: session.resumableSessionId ?? null,
-    resumeCommand: session.resumeCommand ?? null,
     terminalId: session.terminalId,
     sourceKind: session.sourceKind,
     agent: session.agent,
@@ -410,6 +385,7 @@ export function sessionToFavorite(session: SessionRecord, now = Date.now()): Fav
     snippet: session.snippet,
     messageCount: session.messageCount ?? null,
     turnCount: session.turnCount ?? null,
+    createdAt: session.createdAt ?? null,
     favoritedAt: now,
     updatedAt: session.updatedAt || now,
     pinned: false,
@@ -638,12 +614,12 @@ export function syncFavoritesWithLiveSessions(
       hostLabel: live.hostLabel || fav.hostLabel,
       orcaSessionId: live.orcaSessionId ?? fav.orcaSessionId,
       resumableSessionId: resolved.resumableSessionId,
-      resumeCommand: live.resumeCommand ?? fav.resumeCommand ?? null,
       terminalId: live.running ? live.terminalId ?? fav.terminalId : null,
       workspaceId: live.workspaceId ?? fav.workspaceId,
       workspaceName: live.workspaceName ?? fav.workspaceName,
       cwd: live.cwd ?? fav.cwd,
       branch: live.branch ?? fav.branch,
+      createdAt: minPositiveTimestamp(fav.createdAt, live.createdAt),
       updatedAt: Math.max(fav.updatedAt, live.updatedAt),
       title: live.title || fav.title,
       snippet: live.snippet ?? fav.snippet,
@@ -651,6 +627,133 @@ export function syncFavoritesWithLiveSessions(
       turnCount: live.turnCount ?? fav.turnCount ?? null,
     }
   })
+}
+
+function minPositiveTimestamp(
+  a: number | null | undefined,
+  b: number | null | undefined,
+): number | null {
+  const av = typeof a === 'number' && Number.isFinite(a) && a > 0 ? a : null
+  const bv = typeof b === 'number' && Number.isFinite(b) && b > 0 ? b : null
+  if (av !== null && bv !== null) return Math.min(av, bv)
+  return av ?? bv
+}
+
+export function isMultiTurnSession(s: {
+  turnCount?: number | null
+  messageCount?: number | null
+}): boolean {
+  if (typeof s.turnCount === 'number' && s.turnCount >= 2) return true
+  if (typeof s.messageCount === 'number' && s.messageCount >= 4) return true
+  return false
+}
+
+/**
+ * Default history inclusion rule:
+ * include all Orca-managed sessions (1-turn or multi-turn) plus multi-turn standalone CLI sessions;
+ * exclude single-turn standalone CLI sessions by default.
+ */
+export function isDefaultHistorySession(s: {
+  orcaSessionId?: string | null
+  turnCount?: number | null
+  messageCount?: number | null
+}): boolean {
+  return Boolean(s.orcaSessionId) || isMultiTurnSession(s)
+}
+
+function mergeTwoSessions(a: SessionRecord, b: SessionRecord): SessionRecord {
+  const preferB =
+    (b.running && !a.running) ||
+    (b.running === a.running && !a.orcaSessionId && Boolean(b.orcaSessionId)) ||
+    (b.running === a.running &&
+      Boolean(a.orcaSessionId) === Boolean(b.orcaSessionId) &&
+      ((b.messageCount ?? 0) > (a.messageCount ?? 0) ||
+        ((b.messageCount ?? 0) === (a.messageCount ?? 0) &&
+          ((b.sourceKind !== 'history' && a.sourceKind === 'history') ||
+            b.updatedAt > a.updatedAt))))
+  const primary = preferB ? b : a
+  const secondary = preferB ? a : b
+  const chainSet = new Set<string>([...(primary.chainIds ?? []), ...(secondary.chainIds ?? [])])
+  const mergedResumableId =
+    primary.resumableSessionId && secondary.resumableSessionId
+      ? primary.updatedAt >= secondary.updatedAt
+        ? primary.resumableSessionId
+        : secondary.resumableSessionId
+      : primary.resumableSessionId ?? secondary.resumableSessionId ?? null
+  return {
+    ...primary,
+    orcaSessionId: primary.orcaSessionId ?? secondary.orcaSessionId,
+    resumableSessionId: mergedResumableId,
+    chainIds: chainSet.size > 0 ? [...chainSet] : undefined,
+    terminalId: primary.terminalId ?? secondary.terminalId,
+    workspaceId: primary.workspaceId ?? secondary.workspaceId,
+    workspaceName: primary.workspaceName ?? secondary.workspaceName,
+    cwd: primary.cwd ?? secondary.cwd,
+    branch: primary.branch ?? secondary.branch,
+    snippet: primary.snippet ?? secondary.snippet,
+    messageCount:
+      Math.max(primary.messageCount ?? 0, secondary.messageCount ?? 0) ||
+      primary.messageCount ||
+      secondary.messageCount,
+    turnCount:
+      Math.max(primary.turnCount ?? 0, secondary.turnCount ?? 0) ||
+      primary.turnCount ||
+      secondary.turnCount ||
+      null,
+    createdAt: minPositiveTimestamp(primary.createdAt, secondary.createdAt),
+    updatedAt: Math.max(primary.updatedAt, secondary.updatedAt),
+  }
+}
+
+/**
+ * Merges any records representing the same underlying conversation (same favoriteId,
+ * same `(hostKey, agent, orcaSessionId)`, or same `(hostKey, agent, resumableSessionId)`).
+ */
+export function deduplicateCompleteSessions(sessions: SessionRecord[]): SessionRecord[] {
+  const byKey = new Map<string, SessionRecord>()
+  const byOrca = new Map<string, string>()
+  const byResumable = new Map<string, string>()
+
+  for (const s of sessions) {
+    const agent = s.agent.toLowerCase()
+    const orcaKey = s.orcaSessionId ? `${s.hostKey}::${agent}::${s.orcaSessionId}` : null
+    const resKey = s.resumableSessionId ? `${s.hostKey}::${agent}::${s.resumableSessionId}` : null
+
+    const matchedKeys = new Set<string>()
+    if (byKey.has(s.favoriteId)) matchedKeys.add(s.favoriteId)
+    if (orcaKey && byOrca.has(orcaKey)) matchedKeys.add(byOrca.get(orcaKey)!)
+    if (resKey && byResumable.has(resKey)) matchedKeys.add(byResumable.get(resKey)!)
+
+    let merged = s
+    for (const k of matchedKeys) {
+      const prev = byKey.get(k)
+      if (prev) {
+        merged = mergeTwoSessions(prev, merged)
+        byKey.delete(k)
+      }
+    }
+
+    const canonicalId =
+      merged.orcaSessionId && merged.sessionId === merged.orcaSessionId
+        ? buildFavoriteId(merged.hostKey, merged.agent, merged.orcaSessionId)
+        : merged.favoriteId
+    const finalRecord: SessionRecord =
+      canonicalId !== merged.favoriteId
+        ? { ...merged, favoriteId: canonicalId }
+        : merged
+
+    byKey.set(finalRecord.favoriteId, finalRecord)
+    if (finalRecord.orcaSessionId) {
+      byOrca.set(`${finalRecord.hostKey}::${finalRecord.agent.toLowerCase()}::${finalRecord.orcaSessionId}`, finalRecord.favoriteId)
+    }
+    if (finalRecord.resumableSessionId) {
+      byResumable.set(`${finalRecord.hostKey}::${finalRecord.agent.toLowerCase()}::${finalRecord.resumableSessionId}`, finalRecord.favoriteId)
+    }
+    if (orcaKey) byOrca.set(orcaKey, finalRecord.favoriteId)
+    if (resKey) byResumable.set(resKey, finalRecord.favoriteId)
+  }
+
+  return [...byKey.values()].sort((a, b) => b.updatedAt - a.updatedAt)
 }
 
 export function deduplicateSessions(sessions: SessionRecord[]): SessionRecord[] {
@@ -661,31 +764,7 @@ export function deduplicateSessions(sessions: SessionRecord[]): SessionRecord[] 
       map.set(s.favoriteId, s)
       continue
     }
-    // Prefer live sessions over history, and merge missing fields
-    const preferNew =
-      (s.running && !prev.running) ||
-      (s.sourceKind !== 'history' && prev.sourceKind === 'history') ||
-      (s.updatedAt > prev.updatedAt && s.running === prev.running)
-    const primary = preferNew ? s : prev
-    const secondary = preferNew ? prev : s
-    map.set(s.favoriteId, {
-      ...primary,
-      resumableSessionId: primary.resumableSessionId ?? secondary.resumableSessionId ?? null,
-      chainIds: primary.chainIds?.length ? primary.chainIds : secondary.chainIds,
-      terminalId: primary.terminalId ?? secondary.terminalId,
-      orcaSessionId: primary.orcaSessionId ?? secondary.orcaSessionId,
-      workspaceId: primary.workspaceId ?? secondary.workspaceId,
-      workspaceName: primary.workspaceName ?? secondary.workspaceName,
-      cwd: primary.cwd ?? secondary.cwd,
-      branch: primary.branch ?? secondary.branch,
-      snippet: primary.snippet ?? secondary.snippet,
-      messageCount:
-        Math.max(primary.messageCount ?? 0, secondary.messageCount ?? 0) ||
-        primary.messageCount ||
-        secondary.messageCount,
-      turnCount: primary.turnCount ?? secondary.turnCount ?? null,
-      updatedAt: Math.max(primary.updatedAt, secondary.updatedAt),
-    })
+    map.set(s.favoriteId, mergeTwoSessions(prev, s))
   }
   return [...map.values()].sort((a, b) => b.updatedAt - a.updatedAt)
 }
@@ -720,7 +799,7 @@ export function mergeCompleteAndCliSessions(
     if (s.resumableSessionId) byResumableId.set(`${s.hostKey}::${s.resumableSessionId}`, s)
   }
 
-  // 1. Seed with complete multi-turn conversations
+  // 1. Seed with complete conversations matching the default history scope (Orca sessions + multi-turn standalone CLI sessions)
   for (const s of completeSessions) {
     if (
       isExcludedSessionSource({
@@ -735,10 +814,13 @@ export function mergeCompleteAndCliSessions(
     ) {
       continue
     }
+    if (!isDefaultHistorySession(s)) {
+      continue
+    }
     register(s)
   }
 
-  // 2. Add standalone CLI sessions that are NOT excluded sources and NOT split fragments of any complete conversation
+  // 2. Add standalone multi-turn CLI sessions that are NOT excluded sources and NOT split fragments of any complete conversation
   for (const cli of cliHistorySessions) {
     if (
       isExcludedSessionSource({
@@ -766,9 +848,13 @@ export function mergeCompleteAndCliSessions(
         register({
           ...cur,
           branch: cur.branch ?? cli.branch,
+          createdAt: minPositiveTimestamp(cur.createdAt, cli.createdAt),
           updatedAt: Math.max(cur.updatedAt, cli.updatedAt),
         })
       }
+      continue
+    }
+    if (!isDefaultHistorySession(cli)) {
       continue
     }
     if (!byKey.has(cli.favoriteId)) {
@@ -839,6 +925,7 @@ export function mergeCompleteAndCliSessions(
         snippet: existing.snippet ?? live.snippet,
         state: live.state,
         running: true,
+        createdAt: minPositiveTimestamp(existing.createdAt, live.createdAt),
         updatedAt: Math.max(existing.updatedAt, live.updatedAt),
       })
     } else if (
@@ -850,7 +937,7 @@ export function mergeCompleteAndCliSessions(
     }
   }
 
-  return [...byKey.values()].sort((a, b) => b.updatedAt - a.updatedAt)
+  return deduplicateCompleteSessions([...byKey.values()])
 }
 
 /**
@@ -931,209 +1018,12 @@ export function filterByHostAndQuery<
   })
 }
 
-export function normalizeDirPath(p: string | null | undefined): string | null {
-  const trimmed = (p ?? '').trim()
-  if (!trimmed) return null
-  if (trimmed === '/') return '/'
-  return trimmed.replace(/\/+$/, '') || '/'
-}
-
-export function findExactWorkspaceByCwd(
-  workspaces: WorkspaceSnapshot[],
-  hostKey: string,
-  cwd: string | null | undefined,
-): WorkspaceSnapshot | null {
-  const norm = normalizeDirPath(cwd)
-  if (!norm) return null
-  const hostWorkspaces = workspaces.filter((w) => workspaceHostMatchesHostKey(w.hostId, hostKey))
-  return hostWorkspaces.find((w) => normalizeDirPath(w.path) === norm) ?? null
-}
-
-export function ensureResumeCommandInCwd(
-  agent: string,
-  sessionId: string,
-  cwd: string,
-  indexedResumeCommand?: string | null,
-): string {
-  const normCwd = normalizeDirPath(cwd) ?? cwd.trim()
-  const raw = (indexedResumeCommand ?? '').trim()
-  if (raw) {
-    // Strip any leading `cd <path> && ` so we always cd into the verified session directory with consistent quoting
-    const stripped = raw.replace(/^cd\s+(?:'[^']*'|"[^"]*"|\S+)\s*&&\s*/, '')
-    if (stripped) {
-      return `cd ${shellQuote(normCwd)} && ${stripped}`
-    }
-  }
-  return buildResumeCommand(agent, sessionId, normCwd)
-}
-
-export type ResumeExecutionPlan =
-  | {
-      kind: 'agent-resume'
-      workspace: WorkspaceSnapshot
-      usedFallbackBecauseMissingCwd: boolean
-      missingCwd: string | null
-    }
-  | {
-      kind: 'terminal-in-cwd'
-      hostWorkspace: WorkspaceSnapshot
-      cwd: string
-      command: string
-    }
-  | {
-      kind: 'no-workspace'
-    }
-
-/**
- * Decides whether to resume via `agent.resume` (when the session's original cwd matches an Orca workspace
- * exactly, is missing and falls back, has no recorded cwd, is a structured chat, or user explicitly picked
- * current-folder) or via `terminal.create` directly inside the session's original cwd so agent CLIs
- * (Codex, Claude, DSH, Antigravity, CodeBuddy) never prompt for directory confirmation or fail cwd lookup.
- */
-export function planResumeExecution(params: {
-  mode: 'auto' | 'folder' | 'current-folder'
-  hostKey: string
-  agent: string
-  resumeId: string
-  originalCwd: string | null | undefined
-  cwdExists: boolean | null
-  isStructuredChat: boolean
-  indexedResumeCommand?: string | null
-  workspaces: WorkspaceSnapshot[]
-  activeWorkspaceId: string | null
-  fallbackWorkspace: WorkspaceSnapshot | null
-}): ResumeExecutionPlan {
-  const {
-    mode,
-    hostKey,
-    agent,
-    resumeId,
-    cwdExists,
-    isStructuredChat,
-    indexedResumeCommand,
-    workspaces,
-    activeWorkspaceId,
-    fallbackWorkspace,
-  } = params
-
-  const hostWorkspaces = workspaces.filter((w) => workspaceHostMatchesHostKey(w.hostId, hostKey))
-  const normCwd = normalizeDirPath(params.originalCwd)
-
-  // Explicit "resume in current workspace" keeps Orca's active workspace on the same host
-  if (mode === 'current-folder') {
-    const activeWs = activeWorkspaceId
-      ? hostWorkspaces.find((w) => w.id === activeWorkspaceId) ?? null
-      : null
-    const chosen = activeWs ?? fallbackWorkspace ?? hostWorkspaces[0] ?? null
-    if (!chosen) return { kind: 'no-workspace' }
-    return {
-      kind: 'agent-resume',
-      workspace: chosen,
-      usedFallbackBecauseMissingCwd: false,
-      missingCwd: null,
-    }
-  }
-
-  // Original working directory recorded and verified missing on host -> fall back and notify user
-  if (normCwd && cwdExists === false) {
-    const chosen = fallbackWorkspace ?? hostWorkspaces[0] ?? null
-    if (!chosen) return { kind: 'no-workspace' }
-    return {
-      kind: 'agent-resume',
-      workspace: chosen,
-      usedFallbackBecauseMissingCwd: true,
-      missingCwd: normCwd,
-    }
-  }
-
-  // Exact match between original cwd and a registered Orca workspace -> use official agent.resume directly in that workspace
-  if (normCwd) {
-    const exactWs = findExactWorkspaceByCwd(workspaces, hostKey, normCwd)
-    if (exactWs) {
-      return {
-        kind: 'agent-resume',
-        workspace: exactWs,
-        usedFallbackBecauseMissingCwd: false,
-        missingCwd: null,
-      }
-    }
-
-    // Original cwd exists (or existence unchecked on unreachable SSH) and differs from any registered workspace:
-    // for standalone CLI / terminal sessions, open an Orca terminal directly inside originalCwd so Codex/Claude/DSH/CodeBuddy/Antigravity start in the exact folder.
-    if (!isStructuredChat) {
-      const hostWs = fallbackWorkspace ?? hostWorkspaces[0] ?? null
-      if (!hostWs) return { kind: 'no-workspace' }
-      return {
-        kind: 'terminal-in-cwd',
-        hostWorkspace: hostWs,
-        cwd: normCwd,
-        command: ensureResumeCommandInCwd(agent, resumeId, normCwd, indexedResumeCommand),
-      }
-    }
-  }
-
-  const chosen = fallbackWorkspace ?? hostWorkspaces[0] ?? null
-  if (!chosen) return { kind: 'no-workspace' }
-  return {
-    kind: 'agent-resume',
-    workspace: chosen,
-    usedFallbackBecauseMissingCwd: false,
-    missingCwd: null,
-  }
-}
-
 export function countFavoritesByHost(favorites: FavoriteItem[]): Record<string, number> {
   const counts: Record<string, number> = { all: favorites.length }
   for (const fav of favorites) {
     counts[fav.hostKey] = (counts[fav.hostKey] ?? 0) + 1
   }
   return counts
-}
-
-function shellQuote(value: string): string {
-  if (/^[A-Za-z0-9._:/@-]+$/.test(value)) return value
-  return `'${value.replace(/'/g, `'\\''`)}'`
-}
-
-export function buildResumeCommand(
-  agent: string,
-  sessionId: string,
-  cwd?: string | null,
-): string {
-  const id = shellQuote(sessionId)
-  const a = agent.toLowerCase()
-  let cmd: string
-  switch (a) {
-    case 'claude':
-      cmd = `claude --resume ${id}`
-      break
-    case 'codex':
-      cmd = `codex resume ${id}`
-      break
-    case 'dsh':
-      cmd = `dsh-tui --backend=dsh --resume ${id}`
-      break
-    case 'gemini':
-      cmd = `gemini --resume ${id}`
-      break
-    case 'codebuddy':
-      cmd = `codebuddy --resume ${id}`
-      break
-    case 'antigravity':
-      cmd = `agy --conversation ${id}`
-      break
-    case 'opencode':
-    case 'opencode2':
-      cmd = `opencode --session ${id}`
-      break
-    default:
-      cmd = `${a} --resume ${id}`
-      break
-  }
-  if (cwd && cwd.trim()) {
-    return `cd ${shellQuote(cwd.trim())} && ${cmd}`
-  }
-  return cmd
 }
 
 export function buildCliWorktreeSelector(

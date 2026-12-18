@@ -391,6 +391,17 @@
         display: flex;
         align-items: center;
         gap: 4px;
+        transition: opacity 140ms ease-out;
+      }
+
+      @media (hover: hover) {
+        .card-title-btn:hover {
+          opacity: 0.72;
+        }
+      }
+
+      .card-title-btn:active {
+        opacity: 0.52;
       }
 
       .card-title-text {
@@ -868,16 +879,6 @@
         border-color: var(--danger);
         color: var(--danger);
       }
-
-      .icon-btn.busy {
-        color: var(--fg);
-        cursor: wait;
-        opacity: 0.85;
-      }
-
-      .icon-btn.busy svg {
-        animation: spin 760ms linear infinite;
-      }
     </style>
   </head>
   <body>
@@ -962,7 +963,6 @@
           handoffSubmitting: false,
           lastHandoffAgentByHost: {},
           editingNoteId: null,
-          resumingKey: null,
           menu: null, // { cardKey, x, y }
           multiTurnOnly: false,
           expandedAgentGroups: new Set(),
@@ -1018,6 +1018,40 @@
           return Math.floor(day / 30) + ' 个月前'
         }
 
+        function formatStartTime(ts) {
+          if (!ts || !Number.isFinite(ts) || ts <= 0) return ''
+          const d = new Date(ts)
+          if (Number.isNaN(d.getTime())) return ''
+          const mm = String(d.getMonth() + 1).padStart(2, '0')
+          const dd = String(d.getDate()).padStart(2, '0')
+          const hh = String(d.getHours()).padStart(2, '0')
+          const mi = String(d.getMinutes()).padStart(2, '0')
+          return mm + '-' + dd + ' ' + hh + ':' + mi
+        }
+
+        function titleDisambigKey(item) {
+          return (
+            String(item.hostKey || '') +
+            '::' +
+            String(item.agent || '').toLowerCase() +
+            '::' +
+            String(item.customTitle || item.title || '').trim().toLowerCase()
+          )
+        }
+
+        function findDuplicateTitleKeys(items) {
+          const counts = new Map()
+          for (const item of items) {
+            const k = titleDisambigKey(item)
+            counts.set(k, (counts.get(k) || 0) + 1)
+          }
+          const dups = new Set()
+          for (const [k, n] of counts.entries()) {
+            if (n > 1) dups.add(k)
+          }
+          return dups
+        }
+
         function formatAgentLabel(agent) {
           const map = {
             antigravity: 'Antigravity',
@@ -1055,8 +1089,6 @@
         }
 
         const ICONS = {
-          play: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>',
-          spinner: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.22-8.56"/></svg>',
           handoff: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v6"/><path d="M9 10h6"/></svg>',
           chevron: '<svg class="chevron-svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
           more: '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>',
@@ -1065,7 +1097,6 @@
           pin: '<svg width="11.5" height="11.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>',
           copy: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
           edit: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
-          folder: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>',
         }
 
         function favoriteIdSet() {
@@ -1125,17 +1156,6 @@
           return items.filter((x) => x.hostKey === hostKey).length
         }
 
-        function buildResumeCommandLocal(agent, sessionId, cwd) {
-          const a = String(agent || '').toLowerCase()
-          let cmd = a + ' --resume ' + sessionId
-          if (a === 'codex') cmd = 'codex resume ' + sessionId
-          else if (a === 'antigravity') cmd = 'agy --conversation ' + sessionId
-          else if (a === 'dsh') cmd = 'dsh-tui --backend=dsh --resume ' + sessionId
-          else if (a === 'opencode' || a === 'opencode2') cmd = 'opencode --session ' + sessionId
-          if (cwd) return 'cd "' + cwd + '" && ' + cmd
-          return cmd
-        }
-
         async function copyText(text, label) {
           try {
             if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -1171,9 +1191,9 @@
         }
 
         function isMultiTurnSession(s) {
-          if (typeof s.turnCount === 'number') return s.turnCount >= 2
-          if (typeof s.messageCount === 'number') return s.messageCount >= 4
-          return true
+          if (typeof s.turnCount === 'number' && s.turnCount >= 2) return true
+          if (typeof s.messageCount === 'number' && s.messageCount >= 4) return true
+          return false
         }
 
         function getVisibleHistoryBase() {
@@ -1304,12 +1324,13 @@
                   )
                   .join('') +
                 '</div>'
-              : '<div class="drawer-sub">该历史会话暂无内联消息预览，可直接恢复或在上方交接。</div>'
+              : '<div class="drawer-sub">该历史会话暂无内联消息预览，可复制标题或会话 ID，或在上方交接。</div>'
 
           const pathLine = cached?.cwd || item.cwd
             ? '<div class="preview-meta">目录：' + escapeHtml(cached?.cwd || item.cwd) + '</div>'
             : ''
-          const idLine = '<div class="preview-meta">会话 ID：' + escapeHtml(item.sessionId) + '</div>'
+          const displayId = item.resumableSessionId || item.sessionId
+          const idLine = '<div class="preview-meta">会话 ID：' + escapeHtml(displayId) + '</div>'
 
           return (
             '<div class="drawer">' +
@@ -1317,9 +1338,9 @@
             pathLine +
             idLine +
             '<div class="drawer-footer">' +
-            '<button class="mini-btn" type="button" data-copy-resume="' +
+            '<button class="mini-btn" type="button" data-copy-id="' +
             escapeHtml(cardKey) +
-            '">复制恢复命令</button>' +
+            '">复制会话 ID</button>' +
             '<button class="mini-btn" type="button" data-handoff-open="' +
             escapeHtml(cardKey) +
             '">交接给智能体</button>' +
@@ -1429,11 +1450,11 @@
           const isFavTab = opts.isFavTab
           const starred = opts.starred
           const live = opts.live
+          const showStartTime = Boolean(opts.showStartTime)
           const showHostTag = state.selectedHost === 'all'
           const displayTitle = item.customTitle || item.title
           const isExpanded = state.expandedKey === cardKey
           const isHandoffOpen = state.handoffKey === cardKey
-          const isResuming = state.resumingKey === cardKey
 
           const running = Boolean(live || item.running)
           const liveState = live?.state || item.state
@@ -1452,6 +1473,9 @@
               ? '<div class="card-snippet">' + escapeHtml(snippetText) + '</div>'
               : ''
 
+          const startTs = item.createdAt || item.updatedAt || item.favoritedAt
+          const startLabel = showStartTime && startTs ? formatStartTime(startTs) : ''
+
           const infoParts = [
             '<span>' + escapeHtml(shortAgentLabel(item.agent)) + '</span>',
             item.turnCount != null && item.turnCount > 0
@@ -1459,6 +1483,9 @@
               : null,
             item.messageCount != null && item.messageCount > 0
               ? '<span class="num">' + item.messageCount + ' 条</span>'
+              : null,
+            startLabel
+              ? '<span class="num" title="会话开始时间">始于 ' + escapeHtml(startLabel) + '</span>'
               : null,
             formatRelativeTime(item.updatedAt || item.favoritedAt)
               ? '<span class="num">' + escapeHtml(formatRelativeTime(item.updatedAt || item.favoritedAt)) + '</span>'
@@ -1505,10 +1532,10 @@
           return (
             '<article class="card">' +
             '<div class="card-head">' +
-            '<button class="card-title-btn" type="button" data-resume-folder="' +
+            '<button class="card-title-btn" type="button" data-copy-title="' +
             escapeHtml(cardKey) +
             '" title="' +
-            escapeHtml(displayTitle) +
+            escapeHtml(displayTitle + '（点击复制标题）') +
             '">' +
             (item.pinned ? '<span class="pin-mark" title="已置顶">' + ICONS.pin + '</span>' : '') +
             '<span class="card-title-text">' +
@@ -1516,19 +1543,6 @@
             '</span>' +
             '</button>' +
             '<div class="card-actions">' +
-            '<button class="icon-btn' +
-            (isResuming ? ' busy' : '') +
-            '" type="button" data-resume-folder="' +
-            escapeHtml(cardKey) +
-            '" title="' +
-            (isResuming ? '正在恢复会话…' : '在文件夹中恢复') +
-            '" aria-label="' +
-            (isResuming ? '正在恢复会话' : '在文件夹中恢复') +
-            '"' +
-            (isResuming ? ' disabled aria-busy="true"' : '') +
-            '>' +
-            (isResuming ? ICONS.spinner : ICONS.play) +
-            '</button>' +
             '<button class="icon-btn' +
             (isHandoffOpen ? ' active' : '') +
             '" type="button" data-handoff-open="' +
@@ -1574,8 +1588,8 @@
           const isStarred = Boolean(fav)
           const isExpanded = state.expandedKey === state.menu.cardKey
 
-          const menuWidth = 184
-          const menuHeight = isStarred ? 290 : 210
+          const menuWidth = 176
+          const menuHeight = isStarred ? 236 : 168
           const left = Math.max(8, Math.min(window.innerWidth - menuWidth - 8, state.menu.x - menuWidth + 24))
           const top = Math.max(8, Math.min(window.innerHeight - menuHeight - 8, state.menu.y + 4))
 
@@ -1599,12 +1613,6 @@
             'px;top:' +
             top +
             'px">' +
-            '<button class="menu-item" type="button" data-menu-act="resume-folder">' +
-            ICONS.play +
-            '<span>在文件夹中恢复</span></button>' +
-            '<button class="menu-item" type="button" data-menu-act="resume-current">' +
-            ICONS.folder +
-            '<span>在当前工作区恢复</span></button>' +
             '<button class="menu-item" type="button" data-menu-act="handoff">' +
             ICONS.handoff +
             '<span>交接给智能体…</span></button>' +
@@ -1614,9 +1622,9 @@
             (isExpanded ? '收起对话预览' : '展开对话预览') +
             '</span></button>' +
             '<div class="menu-sep"></div>' +
-            '<button class="menu-item" type="button" data-menu-act="copy-resume">' +
+            '<button class="menu-item" type="button" data-menu-act="copy-title">' +
             ICONS.copy +
-            '<span>复制恢复命令</span></button>' +
+            '<span>复制标题</span></button>' +
             '<button class="menu-item" type="button" data-menu-act="copy-id">' +
             ICONS.copy +
             '<span>复制会话 ID</span></button>' +
@@ -1665,6 +1673,7 @@
                 '</div>'
               return
             }
+            const favDupKeys = findDuplicateTitleKeys(list)
             els.list.innerHTML = list
               .map((f) => {
                 const key = 'fav:' + f.id
@@ -1673,6 +1682,7 @@
                   isFavTab: true,
                   starred: true,
                   live: liveMap.get(f.id) || null,
+                  showStartTime: favDupKeys.has(titleDisambigKey(f)),
                 })
               })
               .join('')
@@ -1698,6 +1708,7 @@
                 '</div>'
               return
             }
+            const liveDupKeys = findDuplicateTitleKeys(list)
             els.list.innerHTML = list
               .map((s) => {
                 const key = 'live:' + s.favoriteId
@@ -1706,6 +1717,7 @@
                   isFavTab: false,
                   starred: favIds.has(s.favoriteId),
                   live: s,
+                  showStartTime: liveDupKeys.has(titleDisambigKey(s)),
                 })
               })
               .join('')
@@ -1765,7 +1777,7 @@
               escapeHtml(
                 state.remoteSearchError ||
                   (state.multiTurnOnly
-                    ? '当前筛选为「仅多轮」，可切回「全部完整会话」查看。'
+                    ? '当前筛选为「仅多轮」，可切回「全部」查看。'
                     : '输入标题、项目名或对话关键词可全文检索。'),
               ) +
               '</div>' +
@@ -1786,6 +1798,7 @@
             return latestB - latestA
           })
 
+          const histDupKeys = findDuplicateTitleKeys(filtered)
           const autoExpand = Boolean(trimmed) || groups.length === 1
           const groupsHtml = groups
             .map(([agentKey, items]) => {
@@ -1800,6 +1813,7 @@
                         isFavTab: false,
                         starred: favIds.has(s.favoriteId),
                         live: liveMap.get(s.favoriteId) || null,
+                        showStartTime: histDupKeys.has(titleDisambigKey(s)),
                       })
                     })
                     .join('') +
@@ -1919,36 +1933,6 @@
           state.handoffExtra = ''
           state.handoffSubmitting = false
           renderList()
-        }
-
-        async function runResume(cardKey, mode) {
-          if (state.resumingKey) return
-          const entry = cardIndex.get(cardKey)
-          if (!entry) return
-          const displayTitle = entry.item.customTitle || entry.item.title || '会话'
-          state.resumingKey = cardKey
-          renderList()
-          showToast(
-            mode === 'current-folder'
-              ? '正在当前工作区恢复「' + displayTitle + '」…'
-              : '正在恢复「' + displayTitle + '」…',
-          )
-          try {
-            const res = await window.orca.plugin.request('favorites.open', {
-              session: entry.item,
-              mode,
-            })
-            state.resumingKey = null
-            renderList()
-            showToast(
-              res?.message || (res?.ok ? '已恢复会话' : '恢复失败'),
-              res?.ok ? 'info' : 'error',
-            )
-          } catch (err) {
-            state.resumingKey = null
-            renderList()
-            showToast('恢复失败：' + (err?.message || '未知错误'), 'error')
-          }
         }
 
         async function runToggleStar(cardKey) {
@@ -2115,9 +2099,12 @@
             return
           }
 
-          const resumeBtn = e.target.closest('[data-resume-folder]')
-          if (resumeBtn) {
-            await runResume(resumeBtn.getAttribute('data-resume-folder'), 'folder')
+          const copyTitleBtn = e.target.closest('[data-copy-title]')
+          if (copyTitleBtn) {
+            const entry = cardIndex.get(copyTitleBtn.getAttribute('data-copy-title'))
+            if (entry) {
+              await copyText(entry.item.title || entry.item.customTitle || '', '已复制标题，可到智能体历史搜索')
+            }
             return
           }
 
@@ -2152,21 +2139,12 @@
             return
           }
 
-          const copyResumeBtn = e.target.closest('[data-copy-resume]')
-          if (copyResumeBtn) {
-            const key = copyResumeBtn.getAttribute('data-copy-resume')
-            const entry = cardIndex.get(key)
-            if (!entry) return
-            const cached = state.previewCache.get(key)
-            const cmd =
-              cached?.resumeCommand ||
-              entry.item.resumeCommand ||
-              buildResumeCommandLocal(
-                entry.item.agent,
-                entry.item.resumableSessionId || entry.item.sessionId,
-                entry.item.cwd,
-              )
-            await copyText(cmd, '已复制恢复命令')
+          const copyIdBtn = e.target.closest('[data-copy-id]')
+          if (copyIdBtn) {
+            const entry = cardIndex.get(copyIdBtn.getAttribute('data-copy-id'))
+            if (entry) {
+              await copyText(entry.item.resumableSessionId || entry.item.sessionId, '已复制会话 ID')
+            }
             return
           }
 
@@ -2266,25 +2244,12 @@
           renderMenu()
           if (!entry) return
 
-          if (act === 'resume-folder') {
-            await runResume(cardKey, 'folder')
-          } else if (act === 'resume-current') {
-            await runResume(cardKey, 'current-folder')
-          } else if (act === 'handoff') {
+          if (act === 'handoff') {
             openHandoffDrawer(cardKey)
           } else if (act === 'expand') {
             await toggleExpandCard(cardKey)
-          } else if (act === 'copy-resume') {
-            const cached = state.previewCache.get(cardKey)
-            const cmd =
-              cached?.resumeCommand ||
-              entry.item.resumeCommand ||
-              buildResumeCommandLocal(
-                entry.item.agent,
-                entry.item.resumableSessionId || entry.item.sessionId,
-                entry.item.cwd,
-              )
-            await copyText(cmd, '已复制恢复命令')
+          } else if (act === 'copy-title') {
+            await copyText(entry.item.title || entry.item.customTitle || '', '已复制标题，可到智能体历史搜索')
           } else if (act === 'copy-id') {
             await copyText(entry.item.resumableSessionId || entry.item.sessionId, '已复制会话 ID')
           } else if (act === 'toggle-star') {

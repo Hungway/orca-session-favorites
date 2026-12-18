@@ -2,7 +2,6 @@ import { basename, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { OrcaWorkerApi } from 'orca/worker'
 import {
-  checkDirectoryExistsOnHost,
   loadCompleteSessionsFromHostStore,
   readFullTranscriptFromHostStore,
 } from './session-store.ts'
@@ -10,7 +9,6 @@ import {
   buildCliWorktreeSelector,
   buildFavoriteId,
   buildHandoffPrompt,
-  buildResumeCommand,
   cleanTitle,
   collapseSearchHits,
   deduplicateSessions,
@@ -19,10 +17,7 @@ import {
   mergeCompleteAndCliSessions,
   normalizeHostKeyFromWorkspaceHostId,
   parseStoredFavorites,
-  planResumeExecution,
   resolveDesktopWorkspaceId,
-  resolveVerifiedResumableSessionId,
-  SUPPORTED_RESUME_AGENTS,
   syncFavoritesWithLiveSessions,
   toggleFavoriteInList,
   updateFavoriteInList,
@@ -44,7 +39,6 @@ import type {
   HandoffRequest,
   HandoffResult,
   HostInfo,
-  OpenSessionResult,
   PanelStateSnapshot,
   SearchSessionsResponse,
   SessionPreviewResult,
@@ -141,11 +135,10 @@ export default function activate(orca: OrcaWorkerApi) {
       sessionId: s.sessionId,
       orcaSessionId: s.orcaSessionId,
       resumableSessionId: s.resumableSessionId ?? null,
-      resumeCommand: s.resumeCommand ?? null,
       terminalId: s.terminalId,
       sourceKind: s.sourceKind,
       agent: s.agent,
-      title: s.title.length > 90 ? `${s.title.slice(0, 90)}…` : s.title,
+      title: s.title,
       workspaceId: s.workspaceId,
       workspaceName: s.workspaceName,
       cwd: s.cwd,
@@ -155,6 +148,7 @@ export default function activate(orca: OrcaWorkerApi) {
       running: s.running,
       messageCount: s.messageCount,
       turnCount: s.turnCount ?? null,
+      createdAt: s.createdAt ?? null,
       updatedAt: s.updatedAt,
     }
   }
@@ -366,10 +360,10 @@ export default function activate(orca: OrcaWorkerApi) {
             return {
               ...s,
               resumableSessionId: bestResumable,
-              resumeCommand: parent.resumeCommand ?? s.resumeCommand ?? null,
               chainIds: parent.chainIds,
               messageCount: parent.messageCount ?? s.messageCount,
               turnCount: parent.turnCount ?? s.turnCount ?? null,
+              createdAt: parent.createdAt ?? s.createdAt ?? null,
             }
           }),
         )
@@ -388,7 +382,6 @@ export default function activate(orca: OrcaWorkerApi) {
             sessionId: s.sessionId,
             orcaSessionId: null,
             resumableSessionId: s.sessionId,
-            resumeCommand: null,
             terminalId: null,
             sourceKind: 'history',
             agent,
@@ -402,6 +395,7 @@ export default function activate(orca: OrcaWorkerApi) {
             running: s.running,
             messageCount: s.messageCount,
             turnCount: s.messageCount > 0 ? Math.max(1, Math.ceil(s.messageCount / 2)) : null,
+            createdAt: s.createdAt || null,
             updatedAt: s.updatedAt || s.createdAt || 0,
           })
         }
@@ -445,217 +439,12 @@ export default function activate(orca: OrcaWorkerApi) {
     return inFlightRefresh
   }
 
-  async function openFavoriteOrSession(
-    target: {
-      hostKey: string
-      hostLabel: string
-      sessionId: string
-      orcaSessionId?: string | null
-      resumableSessionId?: string | null
-      terminalId?: string | null
-      sourceKind: string
-      agent: string
-      title: string
-      workspaceId?: string | null
-      workspaceName?: string | null
-      cwd?: string | null
-    },
-    mode: 'auto' | 'folder' | 'current-folder' = 'auto',
-  ): Promise<OpenSessionResult> {
-    const normalizedAgent = (target.agent || '').toLowerCase()
-
-    // 1. Focus an already-running terminal pane when opening normally (or in original folder)
-    const liveMatch = liveSessions.find(
-      (s) =>
-        s.hostKey === target.hostKey &&
-        (s.sessionId === target.sessionId ||
-          (target.orcaSessionId && s.orcaSessionId === target.orcaSessionId) ||
-          (target.resumableSessionId &&
-            !nonResumableSessionIds.has(target.resumableSessionId) &&
-            s.resumableSessionId === target.resumableSessionId)),
-    )
-    const terminalId = liveMatch?.terminalId ?? target.terminalId ?? null
-    if (mode !== 'current-folder' && terminalId && orca.host.has('terminal.focus')) {
-      try {
-        const focused = await orca.host.call('terminal.focus', { terminalId })
-        if (focused?.focused) {
-          return {
-            ok: true,
-            mode: 'terminal_focused',
-            message: `已切换到「${target.title}」`,
-          }
-        }
-      } catch {
-        // Terminal handle may be stale; fall through to official agent.resume
-      }
-    }
-
-    // 2. Resolve verified provider resumable session ID (fresh Orca store / agents.list first; never raw Orca/journal UUIDs)
-    const resolved = resolveVerifiedResumableSessionId({
-      target,
-      liveMatch,
-      historySessions,
-      nativeIdToParent,
-      nonResumableIds: nonResumableSessionIds,
-    })
-    const matchedRecord = resolved.matchedRecord
-    const resumeId = resolved.resumableSessionId
-
-    // 3. Resolve original working directory and fallback workspace on the same host
-    const originalCwd = matchedRecord?.cwd ?? target.cwd ?? liveMatch?.cwd ?? null
-    const hostInfo = hosts.find((h) => h.key === target.hostKey) ?? null
-    const cwdExists =
-      mode !== 'current-folder' && originalCwd
-        ? await checkDirectoryExistsOnHost(hostInfo, originalCwd)
-        : null
-
-    let fallbackWorkspace = resolveDesktopWorkspaceId(
-      workspaces,
-      target.hostKey,
-      liveMatch?.workspaceId ?? matchedRecord?.workspaceId ?? target.workspaceId,
-      liveMatch?.workspaceName ?? matchedRecord?.workspaceName ?? target.workspaceName,
-      originalCwd,
-    )
-    if (!fallbackWorkspace) {
-      fallbackWorkspace =
-        workspaces.find((w) => workspaceHostMatchesHostKey(w.hostId, target.hostKey)) ?? null
-    }
-
-    if (!SUPPORTED_RESUME_AGENTS.has(normalizedAgent)) {
-      return {
-        ok: false,
-        mode: 'failed',
-        message: `当前智能体（${target.agent}）暂不支持直接恢复，请使用「交接给智能体」`,
-      }
-    }
-
-    if (!resumeId) {
-      return {
-        ok: false,
-        mode: 'failed',
-        message: `「${target.title}」没有可恢复的底层会话 ID（可能是未发送消息的分支或历史文件已移除），请使用「交接给智能体」`,
-      }
-    }
-
-    const isStructuredChat = Boolean(matchedRecord?.orcaSessionId || target.orcaSessionId)
-    const indexedResumeCommand =
-      matchedRecord?.resumeCommand ?? (target as any).resumeCommand ?? null
-
-    const plan = planResumeExecution({
-      mode,
-      hostKey: target.hostKey,
-      agent: normalizedAgent,
-      resumeId,
-      originalCwd,
-      cwdExists,
-      isStructuredChat,
-      indexedResumeCommand,
-      workspaces,
-      activeWorkspaceId,
-      fallbackWorkspace,
-    })
-
-    if (plan.kind === 'no-workspace') {
-      return {
-        ok: false,
-        mode: 'failed',
-        message: `未找到「${target.hostLabel}」上对应的工作区，无法恢复会话（可使用「交接给智能体」）`,
-      }
-    }
-
-    // 4a. Original cwd exists outside registered Orca workspaces: launch directly in originalCwd via official terminal.create
-    if (plan.kind === 'terminal-in-cwd') {
-      if (!orca.host.has('terminal.create')) {
-        return {
-          ok: false,
-          mode: 'failed',
-          message: `当前宿主不支持在原目录启动终端，请尝试在当前工作区恢复或使用「交接给智能体」`,
-        }
-      }
-      try {
-        const created = await orca.host.call('terminal.create', {
-          workspaceId: plan.hostWorkspace.id,
-          title: target.title,
-          command: plan.command,
-        })
-        if (created?.terminalId && orca.host.has('terminal.focus')) {
-          await orca.host.call('terminal.focus', { terminalId: created.terminalId }).catch(() => {})
-        }
-        setTimeout(() => void refreshAll('post-resume'), 1200)
-        return {
-          ok: true,
-          mode: 'session_resumed',
-          message: `已在原目录（${basename(plan.cwd) || plan.cwd}）恢复完整会话`,
-        }
-      } catch (err: any) {
-        const reason = err?.message ? String(err.message) : '未知错误'
-        orca.log(`terminal.create resume failed for ${normalizedAgent}/${resumeId}: ${reason}`)
-        return {
-          ok: false,
-          mode: 'failed',
-          message: `恢复失败（${target.agent}）：${reason}`,
-        }
-      }
-    }
-
-    // 4b. Resume via Orca official `agent.resume` in exact matching workspace (or fallback when original cwd no longer exists)
-    if (!orca.host.has('agent.resume')) {
-      return {
-        ok: false,
-        mode: 'failed',
-        message: `当前宿主不支持 agent.resume，请使用「交接给智能体」`,
-      }
-    }
-    try {
-      const resumed = await orca.host.call('agent.resume', {
-        workspaceId: plan.workspace.id,
-        agent: normalizedAgent as any,
-        sessionId: resumeId,
-      })
-      if (resumed?.terminalId && orca.host.has('terminal.focus')) {
-        await orca.host.call('terminal.focus', { terminalId: resumed.terminalId }).catch(() => {})
-      }
-      setTimeout(() => void refreshAll('post-resume'), 1200)
-      if (plan.usedFallbackBecauseMissingCwd && plan.missingCwd) {
-        return {
-          ok: true,
-          mode: 'session_resumed',
-          message: `原目录已不存在（${plan.missingCwd}），已回退到「${target.hostLabel} · ${plan.workspace.name}」恢复`,
-        }
-      }
-      return {
-        ok: true,
-        mode: 'session_resumed',
-        message: resumed?.started
-          ? `已在「${target.hostLabel} · ${plan.workspace.name}」恢复完整会话`
-          : `已切换到「${target.title}」正在运行的会话`,
-      }
-    } catch (err: any) {
-      const reason = err?.message ? String(err.message) : '未知错误'
-      orca.log(`agent.resume failed for ${normalizedAgent}/${resumeId}: ${reason}`)
-      if (isStructuredChat && reason.includes('could not prepare this session to resume')) {
-        return {
-          ok: false,
-          mode: 'failed',
-          message:
-            'Orca 目前限制插件通过终端恢复「聊天模式」会话（原生历史可重开，或点击「交接给智能体」带入完整上下文继续）',
-        }
-      }
-      return {
-        ok: false,
-        mode: 'failed',
-        message: `恢复失败（${target.agent}）：${reason}`,
-      }
-    }
-  }
-
   async function loadSessionPreview(target: {
     hostKey: string
     envSelector?: string | null
     sessionId: string
     orcaSessionId?: string | null
     resumableSessionId?: string | null
-    resumeCommand?: string | null
     agent: string
     cwd?: string | null
     branch?: string | null
@@ -666,12 +455,8 @@ export default function activate(orca: OrcaWorkerApi) {
       (target.orcaSessionId
         ? nativeIdToParent.get(`${target.hostKey}::${target.orcaSessionId}`)
         : undefined)
-    const effectiveResumeId =
+    const effectiveSessionId =
       target.resumableSessionId || parentRecord?.resumableSessionId || target.sessionId
-    const fallbackResumeCommand =
-      target.resumeCommand ||
-      parentRecord?.resumeCommand ||
-      buildResumeCommand(target.agent, effectiveResumeId, target.cwd)
     const host = hosts.find((h) => h.key === target.hostKey)
     const envSelector = target.envSelector ?? host?.envSelector ?? null
 
@@ -685,7 +470,7 @@ export default function activate(orca: OrcaWorkerApi) {
 
     // 1. Read complete multi-turn transcript from host store (works on local and remote hosts, including closed standalone CLI sessions)
     if (host) {
-      const storeRes = await readFullTranscriptFromHostStore(host, readId, effectiveResumeId)
+      const storeRes = await readFullTranscriptFromHostStore(host, readId, effectiveSessionId)
       if (storeRes.ok && storeRes.messages.length > 0) {
         const preview =
           storeRes.messages.length > 6
@@ -694,10 +479,9 @@ export default function activate(orca: OrcaWorkerApi) {
         return {
           ok: true,
           messages: preview,
-          resumeCommand: storeRes.resumeCommand || fallbackResumeCommand,
           cwd: storeRes.cwd ?? target.cwd ?? parentRecord?.cwd ?? liveMatch?.cwd ?? null,
           branch: storeRes.branch ?? target.branch ?? parentRecord?.branch ?? liveMatch?.branch ?? null,
-          sessionId: effectiveResumeId,
+          sessionId: effectiveSessionId,
         }
       }
     }
@@ -713,10 +497,9 @@ export default function activate(orca: OrcaWorkerApi) {
         return {
           ok: true,
           messages: preview,
-          resumeCommand: fallbackResumeCommand,
           cwd: target.cwd ?? liveMatch?.cwd ?? null,
           branch: target.branch ?? liveMatch?.branch ?? null,
-          sessionId: effectiveResumeId,
+          sessionId: effectiveSessionId,
         }
       }
     }
@@ -728,10 +511,9 @@ export default function activate(orca: OrcaWorkerApi) {
     return {
       ok: true,
       messages: fallbackMessages,
-      resumeCommand: fallbackResumeCommand,
       cwd: target.cwd ?? null,
       branch: target.branch ?? null,
-      sessionId: effectiveResumeId,
+      sessionId: effectiveSessionId,
     }
   }
 
@@ -962,19 +744,9 @@ export default function activate(orca: OrcaWorkerApi) {
     return { ok: true, favorites } as any
   })
 
-  orca.panels.handle('favorites.open', async (input: any) => {
-    if (!input || typeof input !== 'object') {
-      return { ok: false, mode: 'failed', message: '无效会话参数' } as any
-    }
-    const mode =
-      input.mode === 'folder' || input.mode === 'current-folder' ? input.mode : 'auto'
-    const target = input.session ?? input
-    return (await openFavoriteOrSession(target, mode)) as any
-  })
-
   orca.panels.handle('sessions.preview', async (input: any) => {
     if (!input || typeof input !== 'object') {
-      return { ok: false, messages: [], resumeCommand: '', cwd: null, branch: null, sessionId: '' } as any
+      return { ok: false, messages: [], cwd: null, branch: null, sessionId: '' } as any
     }
     return (await loadSessionPreview(input)) as any
   })

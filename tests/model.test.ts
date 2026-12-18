@@ -4,22 +4,22 @@ import {
   buildCliWorktreeSelector,
   buildFavoriteId,
   buildHandoffPrompt,
-  buildResumeCommand,
+  cleanTitle,
   collapseSearchHits,
   countFavoritesByHost,
+  deduplicateCompleteSessions,
   deduplicateSessions,
-  ensureResumeCommandInCwd,
   filterByHostAndQuery,
-  findExactWorkspaceByCwd,
   isBotSessionPath,
+  isDefaultHistorySession,
   isExcludedSessionSource,
+  isMultiTurnSession,
   isTempProbePath,
   matchTerminalHandle,
   mergeCompleteAndCliSessions,
   normalizeHostKeyFromWorkspaceHostId,
   normalizeHosts,
   parseStoredFavorites,
-  planResumeExecution,
   resolveDesktopWorkspaceId,
   resolveVerifiedResumableSessionId,
   syncFavoritesWithLiveSessions,
@@ -54,6 +54,7 @@ function makeSession(overrides: Partial<SessionRecord> = {}): SessionRecord {
     running: overrides.running ?? true,
     messageCount: overrides.messageCount ?? null,
     turnCount: overrides.turnCount ?? null,
+    createdAt: overrides.createdAt ?? null,
     updatedAt: overrides.updatedAt ?? 1_700_000_000_000,
   }
 }
@@ -257,15 +258,13 @@ describe('workspace & terminal matching', () => {
   })
 })
 
-describe('resume command, cli worktree selector & handoff prompt', () => {
-  it('builds per-agent resume commands with shell-safe cwd', () => {
-    assert.equal(buildResumeCommand('codex', 'abc-123'), 'codex resume abc-123')
-    assert.equal(buildResumeCommand('dsh', 'abc-123'), 'dsh-tui --backend=dsh --resume abc-123')
-    assert.equal(buildResumeCommand('antigravity', 'abc-123'), 'agy --conversation abc-123')
-    assert.equal(
-      buildResumeCommand('claude', 'abc-123', '/Users/dev/my project'),
-      "cd '/Users/dev/my project' && claude --resume abc-123",
-    )
+describe('title preservation, cli worktree selector & handoff prompt', () => {
+  it('preserves full verbatim Orca titles without truncating or collapsing internal characters', () => {
+    const longTitle =
+      '排查跨机器同步配置与日志导出问题：包含完整路径 /Users/dev/workspace/demo-project/src/config-loader.ts 以及超过九十个字符的完整标题内容...'
+    assert.equal(cleanTitle(longTitle), longTitle)
+    assert.equal(cleanTitle('  exact   spacing  '), 'exact   spacing')
+    assert.equal(cleanTitle('   ', 'fallback'), 'fallback')
   })
 
   it('strips remote runtime prefix for CLI worktree selector', () => {
@@ -743,104 +742,131 @@ describe('resume command, cli worktree selector & handoff prompt', () => {
     assert.equal(noPrefixHeal.resumableSessionId, null)
   })
 
-  it('plans resume directly in original cwd for all agents and falls back cleanly when cwd is missing', () => {
-    const workspaces: WorkspaceSnapshot[] = [
-      {
-        id: 'folder:ws-main',
-        kind: 'folder',
-        name: 'tasks',
-        project: null,
-        projectId: null,
-        path: '/Users/dev/workspace',
-        branch: null,
-        hostId: 'local',
-      },
-      {
-        id: 'wt:sub-repo',
-        kind: 'worktree',
-        name: 'sub-repo',
-        project: 'demo',
-        projectId: 'p1',
-        path: '/Users/dev/workspace/sub-repo',
-        branch: 'main',
-        hostId: 'local',
-      },
-    ]
+  it('applies default history scope (Orca sessions + multi-turn standalone CLI) and drops leaked excluded IDs', () => {
+    assert.equal(isMultiTurnSession({ turnCount: 2, messageCount: 2 }), true)
+    assert.equal(isMultiTurnSession({ turnCount: 1, messageCount: 6 }), true)
+    assert.equal(isMultiTurnSession({ turnCount: 1, messageCount: 2 }), false)
 
-    // 1. Exact workspace match -> official agent.resume directly in that workspace
-    assert.equal(findExactWorkspaceByCwd(workspaces, 'local', '/Users/dev/workspace/sub-repo/')?.id, 'wt:sub-repo')
-    const exactPlan = planResumeExecution({
-      mode: 'folder',
-      hostKey: 'local',
-      agent: 'codex',
-      resumeId: 'codex-1',
-      originalCwd: '/Users/dev/workspace/sub-repo',
-      cwdExists: true,
-      isStructuredChat: false,
-      workspaces,
-      activeWorkspaceId: 'folder:ws-main',
-      fallbackWorkspace: workspaces[0],
-    })
-    assert.equal(exactPlan.kind, 'agent-resume')
-    if (exactPlan.kind === 'agent-resume') {
-      assert.equal(exactPlan.workspace.id, 'wt:sub-repo')
-      assert.equal(exactPlan.usedFallbackBecauseMissingCwd, false)
-    }
-
-    // 2. Original cwd exists outside registered workspaces (or inside an unregistered subdir) -> terminal-in-cwd
-    const codexOutside = planResumeExecution({
-      mode: 'folder',
-      hostKey: 'local',
-      agent: 'codex',
-      resumeId: 'codex-2',
-      originalCwd: '/Users/dev/notes/my app',
-      cwdExists: true,
-      isStructuredChat: false,
-      indexedResumeCommand: "cd '/Users/dev/notes/my app' && codex resume 'codex-2'",
-      workspaces,
-      activeWorkspaceId: 'folder:ws-main',
-      fallbackWorkspace: workspaces[0],
-    })
-    assert.equal(codexOutside.kind, 'terminal-in-cwd')
-    if (codexOutside.kind === 'terminal-in-cwd') {
-      assert.equal(codexOutside.cwd, '/Users/dev/notes/my app')
-      assert.equal(codexOutside.command, "cd '/Users/dev/notes/my app' && codex resume 'codex-2'")
-    }
-
-    // Antigravity indexed resume_command omits `cd`, so ensureResumeCommandInCwd must prepend `cd <cwd> &&`
-    assert.equal(
-      ensureResumeCommandInCwd('antigravity', 'agy-1', '/Users/dev/other', "agy --conversation 'agy-1'"),
-      "cd /Users/dev/other && agy --conversation 'agy-1'",
-    )
-    // DSH indexed resume_command preserves DSH_HOME and backend flags inside original cwd
-    assert.equal(
-      ensureResumeCommandInCwd(
-        'dsh',
-        'dsh-1',
-        '/Users/dev/workspace/child-dir',
-        "cd '/Users/dev/workspace/child-dir' && DSH_HOME='/Users/dev/.dsh' dsh-tui --backend=dsh --resume 'dsh-1'",
-      ),
-      "cd /Users/dev/workspace/child-dir && DSH_HOME='/Users/dev/.dsh' dsh-tui --backend=dsh --resume 'dsh-1'",
-    )
-
-    // 3. Original cwd does NOT exist -> falls back to workspace and marks missingCwd for user notice
-    const missingPlan = planResumeExecution({
-      mode: 'folder',
-      hostKey: 'local',
+    const orcaOneTurn = makeSession({
+      sessionId: 'orca-1turn',
+      orcaSessionId: 'orca-1turn',
+      resumableSessionId: 'native-orca-1',
       agent: 'claude',
-      resumeId: 'claude-1',
-      originalCwd: '/Users/dev/deleted-folder',
-      cwdExists: false,
-      isStructuredChat: false,
-      workspaces,
-      activeWorkspaceId: 'folder:ws-main',
-      fallbackWorkspace: workspaces[0],
+      title: 'Orca 单轮问答',
+      turnCount: 1,
+      messageCount: 2,
+      sourceKind: 'history',
+      running: false,
+      updatedAt: 5000,
     })
-    assert.equal(missingPlan.kind, 'agent-resume')
-    if (missingPlan.kind === 'agent-resume') {
-      assert.equal(missingPlan.workspace.id, 'folder:ws-main')
-      assert.equal(missingPlan.usedFallbackBecauseMissingCwd, true)
-      assert.equal(missingPlan.missingCwd, '/Users/dev/deleted-folder')
-    }
+    const cliMultiTurn = makeSession({
+      sessionId: 'cli-multi-1',
+      orcaSessionId: null,
+      resumableSessionId: 'cli-multi-1',
+      agent: 'codex',
+      title: 'CLI 多轮排查',
+      turnCount: 3,
+      messageCount: 6,
+      sourceKind: 'history',
+      running: false,
+      updatedAt: 4000,
+    })
+    const cliSingleTurn = makeSession({
+      sessionId: 'cli-single-1',
+      orcaSessionId: null,
+      resumableSessionId: 'cli-single-1',
+      agent: 'codex',
+      title: 'CLI 单轮命令',
+      turnCount: 1,
+      messageCount: 2,
+      sourceKind: 'history',
+      running: false,
+      updatedAt: 3000,
+    })
+    const leakedProbeFromApi = makeSession({
+      sessionId: 'probe-leaked-1',
+      orcaSessionId: null,
+      resumableSessionId: 'probe-leaked-1',
+      agent: 'claude',
+      title: '探针会话',
+      cwd: null,
+      workspaceId: null,
+      turnCount: 2,
+      messageCount: 4,
+      sourceKind: 'history',
+      running: false,
+      updatedAt: 6000,
+    })
+
+    assert.equal(isDefaultHistorySession(orcaOneTurn), true)
+    assert.equal(isDefaultHistorySession(cliMultiTurn), true)
+    assert.equal(isDefaultHistorySession(cliSingleTurn), false)
+
+    const merged = mergeCompleteAndCliSessions(
+      [orcaOneTurn, cliMultiTurn, cliSingleTurn],
+      [cliSingleTurn, leakedProbeFromApi],
+      [],
+      new Map(),
+      new Set(['probe-leaked-1']),
+    )
+    assert.deepEqual(
+      merged.map((s) => s.sessionId),
+      ['orca-1turn', 'cli-multi-1'],
+    )
+  })
+
+  it('deduplicates same conversation sharing orcaSessionId or resumableSessionId while keeping distinct same-title sessions', () => {
+    const parentMain = makeSession({
+      favoriteId: buildFavoriteId('local', 'antigravity', 'orca-parent-a'),
+      sessionId: 'orca-parent-a',
+      orcaSessionId: 'orca-parent-a',
+      resumableSessionId: 'native-latest-a',
+      agent: 'antigravity',
+      title: '架构重构讨论',
+      turnCount: 78,
+      messageCount: 158,
+      createdAt: 1_700_000_000_000,
+      updatedAt: 1_700_100_000_000,
+      sourceKind: 'history',
+      running: false,
+    })
+    const dupUnstartedFork = makeSession({
+      favoriteId: buildFavoriteId('local', 'antigravity', 'fork-copy-a'),
+      sessionId: 'orca-parent-a',
+      orcaSessionId: 'orca-parent-a',
+      resumableSessionId: 'native-latest-a',
+      agent: 'antigravity',
+      title: '架构重构讨论',
+      turnCount: 78,
+      messageCount: 158,
+      createdAt: 1_700_050_000_000,
+      updatedAt: 1_700_100_000_000,
+      sourceKind: 'history',
+      running: false,
+    })
+    const distinctSameTitle = makeSession({
+      favoriteId: buildFavoriteId('local', 'antigravity', 'orca-parent-b'),
+      sessionId: 'orca-parent-b',
+      orcaSessionId: 'orca-parent-b',
+      resumableSessionId: 'native-distinct-b',
+      agent: 'antigravity',
+      title: '架构重构讨论',
+      turnCount: 5,
+      messageCount: 10,
+      createdAt: 1_700_200_000_000,
+      updatedAt: 1_700_210_000_000,
+      sourceKind: 'history',
+      running: false,
+    })
+
+    const deduped = deduplicateCompleteSessions([parentMain, dupUnstartedFork, distinctSameTitle])
+    assert.equal(deduped.length, 2)
+    const mergedA = deduped.find((s) => s.orcaSessionId === 'orca-parent-a')
+    assert.ok(mergedA)
+    assert.equal(mergedA.favoriteId, buildFavoriteId('local', 'antigravity', 'orca-parent-a'))
+    assert.equal(mergedA.createdAt, 1_700_000_000_000)
+    const distinctB = deduped.find((s) => s.orcaSessionId === 'orca-parent-b')
+    assert.ok(distinctB)
+    assert.equal(distinctB.createdAt, 1_700_200_000_000)
   })
 })

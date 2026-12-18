@@ -251,6 +251,7 @@ interface RawSearchHit {
   title?: string
   cwd?: string | null
   branch?: string | null
+  createdAt?: string | number | null
   updatedAt?: string | number | null
   messageCount?: number | null
   evidence?: { snippet?: string | null } | null
@@ -299,6 +300,12 @@ export async function searchSessionsOnHost(
       null,
       hit.cwd ?? null,
     )
+    const parsedCreatedAt =
+      typeof hit.createdAt === 'number'
+        ? hit.createdAt
+        : typeof hit.createdAt === 'string'
+          ? Date.parse(hit.createdAt) || 0
+          : 0
     const parsedTime =
       typeof hit.updatedAt === 'number'
         ? hit.updatedAt
@@ -348,6 +355,7 @@ export async function searchSessionsOnHost(
       state: 'history',
       running: false,
       messageCount: msgCount,
+      createdAt: parsedCreatedAt || parsedTime || null,
       updatedAt: parsedTime,
     })
   }

@@ -1,11 +1,12 @@
 import { execFile, spawn } from 'node:child_process'
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import {
   buildFavoriteId,
   cleanSnippet,
   cleanTitle,
+  deduplicateCompleteSessions,
   isExcludedSessionSource,
   resolveDesktopWorkspaceId,
 } from './model.ts'
@@ -122,6 +123,7 @@ if os.path.exists(domain_db):
                 excluded_workspaces.add(ws_id)
             raw_domain_rows.append((sid, r, adopted, ws_id, is_bot or is_auto))
 
+        parsed_domain = []
         for sid, r, adopted, ws_id, is_bot_or_auto in raw_domain_rows:
             try:
                 chain_ids = []
@@ -143,6 +145,42 @@ if os.path.exists(domain_db):
                         excluded_session_ids.add(cid)
                     continue
 
+                forked_from = r.get("forkedFrom")
+                forked_from_sid = forked_from.get("sessionId").strip() if isinstance(forked_from, dict) and isinstance(forked_from.get("sessionId"), str) and forked_from.get("sessionId").strip() else None
+                parsed_domain.append((sid, r, ws_id, chain_ids, latest_native, forked_from_sid))
+            except Exception:
+                continue
+
+        # Collapse un-started forks (forkedFrom set, no adopted native handle, empty handle chain) into their root parent
+        unstarted_fork_target = {}
+        all_non_excluded_sids = {sid for sid, *_ in parsed_domain}
+        for sid, r, ws_id, chain_ids, latest_native, forked_from_sid in parsed_domain:
+            if forked_from_sid and latest_native is None and len(chain_ids) == 0:
+                unstarted_fork_target[sid] = forked_from_sid
+
+        def resolve_fork_root(sid):
+            cur = sid
+            visited = set()
+            while cur in unstarted_fork_target and cur not in visited:
+                visited.add(cur)
+                nxt = unstarted_fork_target[cur]
+                if nxt in excluded_session_ids:
+                    return None, True
+                if nxt not in all_non_excluded_sids:
+                    return cur, False
+                cur = nxt
+            return cur, False
+
+        for sid, r, ws_id, chain_ids, latest_native, forked_from_sid in parsed_domain:
+            if sid in unstarted_fork_target:
+                root_sid, is_excl = resolve_fork_root(sid)
+                if is_excl:
+                    excluded_session_ids.add(sid)
+                    continue
+                if root_sid and root_sid != sid:
+                    chain_map[sid] = root_sid
+                    continue
+            try:
                 raw_cname = r.get("conversationName")
                 cname = raw_cname.strip() if isinstance(raw_cname, str) else ""
                 raw_ptitle = r.get("providerConversationTitle")
@@ -153,19 +191,20 @@ if os.path.exists(domain_db):
                     ptitle = raw_ptitle.strip()
                 else:
                     ptitle = ""
-                best_title = cname if (cname and cname.lower() != "home") else (ptitle if (ptitle and ptitle.lower() != "home") else cname)
+                best_title = cname if (cname and cname.lower() != "home") else (ptitle if (ptitle and ptitle.lower() != "home") else "")
                 ut, mc = turn_stats.get(sid, (0, 0))
                 last_turn = r.get("lastTurn") or {}
                 snippet_raw = last_turn.get("reply") or last_turn.get("prompt") or ""
                 snippet = snippet_raw[:160] if isinstance(snippet_raw, str) else ""
-                forked_from = r.get("forkedFrom")
-                forked_from_sid = forked_from.get("sessionId") if isinstance(forked_from, dict) and isinstance(forked_from.get("sessionId"), str) else None
+                created_at = r.get("createdAt") or r.get("updatedAt") or 0
+                updated_at = r.get("updatedAt") or created_at or 0
                 info = {
                     "orcaSessionId": sid,
                     "agent": (r.get("provider") or "agent").lower(),
                     "title": best_title,
                     "workspaceId": ws_id or None,
-                    "updatedAt": r.get("updatedAt") or r.get("createdAt") or 0,
+                    "createdAt": created_at,
+                    "updatedAt": updated_at,
                     "resumableSessionId": latest_native,
                     "turnCount": ut,
                     "messageCount": mc,
@@ -212,9 +251,9 @@ if os.path.exists(search_db):
         except Exception:
             pass
 
-        for rid, agent, sid, fp, title, cwd, branch, created_at, updated_at, mc, rcmd, chash, chcnt in scon.execute("""
+        for rid, agent, sid, fp, title, cwd, branch, created_at, updated_at, mc, chash, chcnt in scon.execute("""
             SELECT id, agent, session_id, file_path, title, cwd, branch, created_at, updated_at,
-                   message_count, resume_command, content_hash, content_hash_count
+                   message_count, content_hash, content_hash_count
             FROM sessions
             ORDER BY updated_at DESC
         """):
@@ -230,7 +269,6 @@ if os.path.exists(search_db):
                 "updatedAt": updated_at,
                 "messageCount": mc or 0,
                 "turnCount": user_turn_counts.get(rid, 0),
-                "resumeCommand": rcmd or "",
                 "contentHash": chash or "",
                 "contentHashCount": chcnt or 0,
                 "snippet": last_snippets.get(rid, ""),
@@ -270,7 +308,6 @@ native_sid = sys.argv[2] if len(sys.argv) > 2 else ""
 base = pick_orca_dir(sys.argv[3] if len(sys.argv) > 3 else "")
 
 messages = []
-resume_cmd = ""
 cwd = None
 branch = None
 
@@ -317,7 +354,7 @@ if search_db and os.path.exists(search_db):
         row = None
         for cid in candidates:
             row = scon.execute("""
-                SELECT id, resume_command, cwd, branch
+                SELECT id, cwd, branch
                 FROM sessions
                 WHERE session_id = ?
                 ORDER BY message_count DESC, updated_at DESC
@@ -326,8 +363,7 @@ if search_db and os.path.exists(search_db):
             if row:
                 break
         if row:
-            srid, rcmd, scwd, sbranch = row
-            resume_cmd = rcmd or ""
+            srid, scwd, sbranch = row
             cwd = scwd
             branch = sbranch
             if not messages:
@@ -348,7 +384,6 @@ if search_db and os.path.exists(search_db):
 print(json.dumps({
     "ok": True,
     "messages": messages,
-    "resumeCommand": resume_cmd,
     "cwd": cwd,
     "branch": branch,
 }, ensure_ascii=False))
@@ -409,6 +444,7 @@ interface RawParentEntry {
   agent: string
   title: string
   workspaceId: string | null
+  createdAt?: number
   updatedAt: number
   resumableSessionId: string | null
   turnCount: number
@@ -430,7 +466,6 @@ interface RawSearchEntry {
   updatedAt: string | null
   messageCount: number
   turnCount: number
-  resumeCommand: string
   contentHash: string
   contentHashCount: number
   snippet: string
@@ -452,6 +487,16 @@ function parseTimestampMs(raw: string | number | null | undefined): number {
     if (Number.isFinite(parsed)) return parsed
   }
   return 0
+}
+
+function minPositiveTime(
+  a: number | null | undefined,
+  b: number | null | undefined,
+): number | null {
+  const av = typeof a === 'number' && Number.isFinite(a) && a > 0 ? a : null
+  const bv = typeof b === 'number' && Number.isFinite(b) && b > 0 ? b : null
+  if (av !== null && bv !== null) return Math.min(av, bv)
+  return av ?? bv
 }
 
 export async function loadCompleteSessionsFromHostStore(
@@ -570,15 +615,28 @@ export async function loadCompleteSessionsFromHostStore(
     }
   }
 
-  // 1. Ingest all search-indexed sessions (Orca chats + standalone CLI sessions)
-  for (const row of payload.searchRows ?? []) {
-    if (!row?.sessionId) continue
-    const journalRefIdx = (row.filePath || '').indexOf('#orca-journal:')
-    const isJournalRow = journalRefIdx >= 0
-    const journalSessionId = isJournalRow
-      ? row.filePath.slice(journalRefIdx + '#orca-journal:'.length)
-      : null
+  // 1. Ingest all search-indexed sessions (parent-backed Orca sessions first so domain parents always own their groupKey)
+  const rawSearchRows = payload.searchRows ?? []
+  const preparedRows = rawSearchRows
+    .filter((row) => Boolean(row?.sessionId))
+    .map((row) => {
+      const journalRefIdx = (row.filePath || '').indexOf('#orca-journal:')
+      const isJournalRow = journalRefIdx >= 0
+      const journalSessionId = isJournalRow
+        ? row.filePath.slice(journalRefIdx + '#orca-journal:'.length)
+        : null
+      const parentOrcaId =
+        chainMap[row.sessionId] || (journalSessionId ? chainMap[journalSessionId] : null) || null
+      const parent = parentOrcaId ? parentsById.get(parentOrcaId) ?? null : null
+      return { row, isJournalRow, journalSessionId, parent }
+    })
 
+  const orderedRows = [
+    ...preparedRows.filter((x) => x.parent !== null),
+    ...preparedRows.filter((x) => x.parent === null),
+  ]
+
+  for (const { row, isJournalRow, journalSessionId, parent } of orderedRows) {
     if (isJournalRow) {
       if (!realProviderIds.has(row.sessionId)) nonResumableIds.add(row.sessionId)
       if (journalSessionId && !realProviderIds.has(journalSessionId)) {
@@ -589,9 +647,6 @@ export async function loadCompleteSessionsFromHostStore(
       nonResumableIds.delete(row.sessionId)
     }
 
-    const parentOrcaId =
-      chainMap[row.sessionId] || (journalSessionId ? chainMap[journalSessionId] : null) || null
-    const parent = parentOrcaId ? parentsById.get(parentOrcaId) ?? null : null
     const effectiveId = parent ? parent.orcaSessionId : row.sessionId
 
     const msgCount = Math.max(row.messageCount || 0, parent?.messageCount || 0)
@@ -616,6 +671,11 @@ export async function loadCompleteSessionsFromHostStore(
         excludedWorkspaceIds,
       })
     ) {
+      // Record excluded row IDs so fallback APIs without cwd/filePath (e.g. agent.listSessions) never re-inject them
+      excludedSessionIds.add(row.sessionId)
+      if (journalSessionId && (!parent || journalSessionId !== parent.orcaSessionId)) {
+        excludedSessionIds.add(journalSessionId)
+      }
       continue
     }
 
@@ -629,7 +689,11 @@ export async function loadCompleteSessionsFromHostStore(
       (msgCount > 0 ? Math.max(1, Math.ceil(msgCount / 2)) : 0)
 
     const updatedAt = Math.max(parseTimestampMs(row.updatedAt), parent?.updatedAt || 0)
-    // Never treat synthetic `#orca-journal:` rows as resumable CLI session IDs
+    const createdAt = minPositiveTime(
+      parseTimestampMs(row.createdAt),
+      minPositiveTime(parent?.createdAt, updatedAt),
+    )
+    // Never treat synthetic `#orca-journal:` rows as provider session IDs
     const rowResumableId = isJournalRow ? null : row.sessionId
     const resumableId = parent?.resumableSessionId || rowResumableId
 
@@ -637,7 +701,10 @@ export async function loadCompleteSessionsFromHostStore(
     if (row.contentHash && row.contentHashCount >= 2) {
       const hashKey = `${host.key}::${agent}::${row.contentHash}`
       const existingKey = contentHashToKey.get(hashKey)
-      if (existingKey) {
+      if (parent) {
+        // Domain parents always keep their canonical Orca parent key and never get hijacked into another key
+        if (!existingKey) contentHashToKey.set(hashKey, groupKey)
+      } else if (existingKey) {
         groupKey = existingKey
       } else {
         contentHashToKey.set(hashKey, groupKey)
@@ -652,7 +719,6 @@ export async function loadCompleteSessionsFromHostStore(
       sessionId: effectiveId,
       orcaSessionId: parent ? parent.orcaSessionId : null,
       resumableSessionId: resumableId,
-      resumeCommand: !isJournalRow && row.resumeCommand ? row.resumeCommand : null,
       chainIds: parent?.chainIds,
       terminalId: null,
       sourceKind: 'history',
@@ -668,6 +734,7 @@ export async function loadCompleteSessionsFromHostStore(
       running: false,
       messageCount: msgCount,
       turnCount,
+      createdAt,
       updatedAt,
     }
 
@@ -678,9 +745,10 @@ export async function loadCompleteSessionsFromHostStore(
       const prevMsgs = prev.messageCount ?? 0
       const candMsgs = candidate.messageCount ?? 0
       const preferCandidate =
-        candMsgs > prevMsgs ||
-        (candMsgs === prevMsgs && candidate.updatedAt > prev.updatedAt) ||
-        (!prev.orcaSessionId && Boolean(candidate.orcaSessionId))
+        (!prev.orcaSessionId && Boolean(candidate.orcaSessionId)) ||
+        (Boolean(prev.orcaSessionId) === Boolean(candidate.orcaSessionId) &&
+          (candMsgs > prevMsgs ||
+            (candMsgs === prevMsgs && candidate.updatedAt > prev.updatedAt)))
       const primary = preferCandidate ? candidate : prev
       const secondary = preferCandidate ? prev : candidate
       const mergedResumableId =
@@ -693,7 +761,6 @@ export async function loadCompleteSessionsFromHostStore(
         ...primary,
         orcaSessionId: primary.orcaSessionId ?? secondary.orcaSessionId,
         resumableSessionId: mergedResumableId,
-        resumeCommand: primary.resumeCommand || secondary.resumeCommand || null,
         workspaceId: primary.workspaceId ?? secondary.workspaceId,
         workspaceName: primary.workspaceName ?? secondary.workspaceName,
         cwd: primary.cwd ?? secondary.cwd,
@@ -701,6 +768,7 @@ export async function loadCompleteSessionsFromHostStore(
         snippet: primary.snippet ?? secondary.snippet,
         messageCount: Math.max(prevMsgs, candMsgs),
         turnCount: Math.max(prev.turnCount ?? 0, candidate.turnCount ?? 0) || null,
+        createdAt: minPositiveTime(prev.createdAt, candidate.createdAt),
         updatedAt: Math.max(prev.updatedAt, candidate.updatedAt),
       })
     }
@@ -743,7 +811,6 @@ export async function loadCompleteSessionsFromHostStore(
       sessionId: parent.orcaSessionId,
       orcaSessionId: parent.orcaSessionId,
       resumableSessionId: parent.resumableSessionId,
-      resumeCommand: null,
       chainIds: parent.chainIds,
       terminalId: null,
       sourceKind: 'history',
@@ -758,12 +825,15 @@ export async function loadCompleteSessionsFromHostStore(
       running: false,
       messageCount: parent.messageCount,
       turnCount: parent.turnCount || Math.max(1, Math.ceil(parent.messageCount / 2)),
+      createdAt: minPositiveTime(parent.createdAt, parent.updatedAt),
       updatedAt: parent.updatedAt,
     })
   }
 
-  // Build nativeId -> final complete SessionRecord lookup
-  for (const session of kept.values()) {
+  const sessions = deduplicateCompleteSessions([...kept.values()])
+  const byFinalKey = new Map<string, SessionRecord>()
+  for (const session of sessions) {
+    byFinalKey.set(session.favoriteId, session)
     nativeIdToParent.set(session.sessionId, session)
     if (session.orcaSessionId) nativeIdToParent.set(session.orcaSessionId, session)
     if (session.resumableSessionId) nativeIdToParent.set(session.resumableSessionId, session)
@@ -774,11 +844,12 @@ export async function loadCompleteSessionsFromHostStore(
   for (const [nativeId, parentOrcaId] of Object.entries(chainMap)) {
     const parent = parentsById.get(parentOrcaId)
     if (!parent) continue
-    const finalSession = kept.get(buildFavoriteId(host.key, parent.agent, parent.orcaSessionId))
+    const finalSession =
+      byFinalKey.get(buildFavoriteId(host.key, parent.agent, parent.orcaSessionId)) ??
+      nativeIdToParent.get(parent.orcaSessionId)
     if (finalSession) nativeIdToParent.set(nativeId, finalSession)
   }
 
-  const sessions = [...kept.values()].sort((a, b) => b.updatedAt - a.updatedAt)
   return {
     ok: true,
     sessions,
@@ -796,13 +867,12 @@ export async function readFullTranscriptFromHostStore(
 ): Promise<{
   ok: boolean
   messages: TranscriptMessage[]
-  resumeCommand: string | null
   cwd: string | null
   branch: string | null
 }> {
   const sshAlias = host.kind === 'local' ? null : resolveSshAliasForHost(host.label)
   if (host.kind !== 'local' && !sshAlias) {
-    return { ok: false, messages: [], resumeCommand: null, cwd: null, branch: null }
+    return { ok: false, messages: [], cwd: null, branch: null }
   }
   const baseArg = host.kind === 'local' ? resolveLocalOrcaDataDir() : ''
   const run = await runPythonScript(
@@ -812,7 +882,7 @@ export async function readFullTranscriptFromHostStore(
     8000,
   )
   if (!run.ok) {
-    return { ok: false, messages: [], resumeCommand: null, cwd: null, branch: null }
+    return { ok: false, messages: [], cwd: null, branch: null }
   }
   try {
     const parsed = JSON.parse(run.stdout)
@@ -827,61 +897,12 @@ export async function readFullTranscriptFromHostStore(
     return {
       ok: true,
       messages,
-      resumeCommand:
-        typeof parsed?.resumeCommand === 'string' && parsed.resumeCommand.trim()
-          ? parsed.resumeCommand.trim()
-          : null,
       cwd: typeof parsed?.cwd === 'string' ? parsed.cwd : null,
       branch: typeof parsed?.branch === 'string' ? parsed.branch : null,
     }
   } catch {
-    return { ok: false, messages: [], resumeCommand: null, cwd: null, branch: null }
+    return { ok: false, messages: [], cwd: null, branch: null }
   }
-}
-
-export async function checkDirectoryExistsOnHost(
-  host: HostInfo | null | undefined,
-  dirPath: string | null | undefined,
-): Promise<boolean | null> {
-  const cleaned = typeof dirPath === 'string' ? dirPath.trim() : ''
-  if (!cleaned) return null
-  if (!host || host.kind === 'local') {
-    try {
-      return existsSync(cleaned) && statSync(cleaned).isDirectory()
-    } catch {
-      return false
-    }
-  }
-  const sshAlias = resolveSshAliasForHost(host.label)
-  if (!sshAlias) return null
-  return new Promise((resolve) => {
-    const child = spawn(
-      'ssh',
-      ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=3', sshAlias, 'test -d "$1"', '_', cleaned],
-      { stdio: ['ignore', 'ignore', 'ignore'] },
-    )
-    let settled = false
-    const timer = setTimeout(() => {
-      if (settled) return
-      settled = true
-      child.kill('SIGTERM')
-      resolve(null)
-    }, 4000)
-    child.on('error', () => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      resolve(null)
-    })
-    child.on('close', (code) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      if (code === 0) resolve(true)
-      else if (code === 1) resolve(false)
-      else resolve(null)
-    })
-  })
 }
 
 export { execFile }

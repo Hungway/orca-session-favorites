@@ -38,10 +38,8 @@ export interface SessionRecord {
   sessionId: string
   /** Orca structured conversation id, when available */
   orcaSessionId: string | null
-  /** Latest provider native session id to pass to `agent.resume` / CLI resume */
+  /** Latest provider native session id (for copy-ID and transcript lookup) */
   resumableSessionId?: string | null
-  /** Exact CLI resume command when indexed by Orca */
-  resumeCommand?: string | null
   /** All underlying provider nativeIds merged into this complete conversation */
   chainIds?: string[]
   /** Live terminal handle when backed by an open terminal */
@@ -58,6 +56,7 @@ export interface SessionRecord {
   running: boolean
   messageCount: number | null
   turnCount?: number | null
+  createdAt?: number | null
   updatedAt: number
 }
 
@@ -69,7 +68,6 @@ export interface FavoriteItem {
   sessionId: string
   orcaSessionId: string | null
   resumableSessionId?: string | null
-  resumeCommand?: string | null
   terminalId: string | null
   sourceKind: SessionSourceKind
   agent: string
@@ -83,6 +81,7 @@ export interface FavoriteItem {
   snippet: string | null
   messageCount?: number | null
   turnCount?: number | null
+  createdAt?: number | null
   favoritedAt: number
   updatedAt: number
   pinned: boolean
@@ -118,12 +117,6 @@ export interface SearchSessionsResponse {
   error?: string | null
 }
 
-export interface OpenSessionResult {
-  ok: boolean
-  mode: 'terminal_focused' | 'session_resumed' | 'workspace_opened' | 'failed'
-  message: string
-}
-
 export interface TranscriptMessage {
   role: 'user' | 'assistant'
   text: string
@@ -132,7 +125,6 @@ export interface TranscriptMessage {
 export interface SessionPreviewResult {
   ok: boolean
   messages: TranscriptMessage[]
-  resumeCommand: string
   cwd: string | null
   branch: string | null
   sessionId: string
