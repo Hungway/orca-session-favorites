@@ -1,6 +1,37 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import type { HistoryJumpRequest, HistoryJumpResult } from './types.ts'
+
+export function writeSystemClipboard(text: string): Promise<boolean> {
+  if (process.platform !== 'darwin' || !text) return Promise.resolve(false)
+  return new Promise((resolve) => {
+    const child = spawn('pbcopy', [], { stdio: ['pipe', 'ignore', 'ignore'] })
+    let settled = false
+    const finish = (ok: boolean) => {
+      if (settled) return
+      settled = true
+      resolve(ok)
+    }
+    const timer = setTimeout(() => {
+      try {
+        child.kill('SIGTERM')
+      } catch {
+        // ignore
+      }
+      finish(false)
+    }, 1500)
+    child.on('error', () => {
+      clearTimeout(timer)
+      finish(false)
+    })
+    child.on('close', (code) => {
+      clearTimeout(timer)
+      finish(code === 0)
+    })
+    child.stdin.write(text, 'utf8')
+    child.stdin.end()
+  })
+}
 
 const run = promisify(execFile)
 const INSPECTOR_ORIGIN = 'http://127.0.0.1:9229'

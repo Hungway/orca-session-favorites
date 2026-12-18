@@ -5,7 +5,7 @@ import {
   loadCompleteSessionsFromHostStore,
   readFullTranscriptFromHostStore,
 } from './session-store.ts'
-import { jumpToOrcaAgentHistory } from './history-jump.ts'
+import { jumpToOrcaAgentHistory, writeSystemClipboard } from './history-jump.ts'
 import {
   buildCliWorktreeSelector,
   buildFavoriteId,
@@ -759,6 +759,13 @@ export default function activate(orca: OrcaWorkerApi) {
     return (await handoffSessionToAgent(input as HandoffRequest)) as any
   })
 
+  orca.panels.handle('clipboard.write', async (input: any) => {
+    const text = typeof input?.text === 'string' ? input.text : ''
+    if (!text) return { ok: false } as any
+    const ok = await writeSystemClipboard(text)
+    return { ok } as any
+  })
+
   orca.panels.handle('sessions.jumpHistory', async (input: any) => {
     const title = typeof input?.title === 'string' ? input.title : ''
     const hostKey = typeof input?.hostKey === 'string' && input.hostKey ? input.hostKey : 'local'
@@ -773,6 +780,9 @@ export default function activate(orca: OrcaWorkerApi) {
     if (!title.trim()) {
       return { ok: false, reason: 'empty-title', message: '已复制，未能自动跳转' } as any
     }
+
+    // Always guarantee exact title is written to system clipboard even if the sandboxed panel iframe blocks clipboard APIs
+    await writeSystemClipboard(title)
 
     const res = await jumpToOrcaAgentHistory({
       title,

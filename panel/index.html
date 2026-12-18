@@ -1180,7 +1180,10 @@
         }
 
         async function copyText(text, label) {
-          await copyTextRaw(text)
+          const ok = await copyTextRaw(text)
+          if (!ok && window.orca?.plugin && text) {
+            await window.orca.plugin.request('clipboard.write', { text }).catch(() => {})
+          }
           showToast(label || '已复制')
         }
 
