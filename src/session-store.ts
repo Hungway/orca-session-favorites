@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -837,6 +837,51 @@ export async function readFullTranscriptFromHostStore(
   } catch {
     return { ok: false, messages: [], resumeCommand: null, cwd: null, branch: null }
   }
+}
+
+export async function checkDirectoryExistsOnHost(
+  host: HostInfo | null | undefined,
+  dirPath: string | null | undefined,
+): Promise<boolean | null> {
+  const cleaned = typeof dirPath === 'string' ? dirPath.trim() : ''
+  if (!cleaned) return null
+  if (!host || host.kind === 'local') {
+    try {
+      return existsSync(cleaned) && statSync(cleaned).isDirectory()
+    } catch {
+      return false
+    }
+  }
+  const sshAlias = resolveSshAliasForHost(host.label)
+  if (!sshAlias) return null
+  return new Promise((resolve) => {
+    const child = spawn(
+      'ssh',
+      ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=3', sshAlias, 'test -d "$1"', '_', cleaned],
+      { stdio: ['ignore', 'ignore', 'ignore'] },
+    )
+    let settled = false
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      child.kill('SIGTERM')
+      resolve(null)
+    }, 4000)
+    child.on('error', () => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(null)
+    })
+    child.on('close', (code) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      if (code === 0) resolve(true)
+      else if (code === 1) resolve(false)
+      else resolve(null)
+    })
+  })
 }
 
 export { execFile }

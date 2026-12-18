@@ -931,36 +931,163 @@ export function filterByHostAndQuery<
   })
 }
 
+export function normalizeDirPath(p: string | null | undefined): string | null {
+  const trimmed = (p ?? '').trim()
+  if (!trimmed) return null
+  if (trimmed === '/') return '/'
+  return trimmed.replace(/\/+$/, '') || '/'
+}
+
+export function findExactWorkspaceByCwd(
+  workspaces: WorkspaceSnapshot[],
+  hostKey: string,
+  cwd: string | null | undefined,
+): WorkspaceSnapshot | null {
+  const norm = normalizeDirPath(cwd)
+  if (!norm) return null
+  const hostWorkspaces = workspaces.filter((w) => workspaceHostMatchesHostKey(w.hostId, hostKey))
+  return hostWorkspaces.find((w) => normalizeDirPath(w.path) === norm) ?? null
+}
+
+export function ensureResumeCommandInCwd(
+  agent: string,
+  sessionId: string,
+  cwd: string,
+  indexedResumeCommand?: string | null,
+): string {
+  const normCwd = normalizeDirPath(cwd) ?? cwd.trim()
+  const raw = (indexedResumeCommand ?? '').trim()
+  if (raw) {
+    // Strip any leading `cd <path> && ` so we always cd into the verified session directory with consistent quoting
+    const stripped = raw.replace(/^cd\s+(?:'[^']*'|"[^"]*"|\S+)\s*&&\s*/, '')
+    if (stripped) {
+      return `cd ${shellQuote(normCwd)} && ${stripped}`
+    }
+  }
+  return buildResumeCommand(agent, sessionId, normCwd)
+}
+
+export type ResumeExecutionPlan =
+  | {
+      kind: 'agent-resume'
+      workspace: WorkspaceSnapshot
+      usedFallbackBecauseMissingCwd: boolean
+      missingCwd: string | null
+    }
+  | {
+      kind: 'terminal-in-cwd'
+      hostWorkspace: WorkspaceSnapshot
+      cwd: string
+      command: string
+    }
+  | {
+      kind: 'no-workspace'
+    }
+
+/**
+ * Decides whether to resume via `agent.resume` (when the session's original cwd matches an Orca workspace
+ * exactly, is missing and falls back, has no recorded cwd, is a structured chat, or user explicitly picked
+ * current-folder) or via `terminal.create` directly inside the session's original cwd so agent CLIs
+ * (Codex, Claude, DSH, Antigravity, CodeBuddy) never prompt for directory confirmation or fail cwd lookup.
+ */
+export function planResumeExecution(params: {
+  mode: 'auto' | 'folder' | 'current-folder'
+  hostKey: string
+  agent: string
+  resumeId: string
+  originalCwd: string | null | undefined
+  cwdExists: boolean | null
+  isStructuredChat: boolean
+  indexedResumeCommand?: string | null
+  workspaces: WorkspaceSnapshot[]
+  activeWorkspaceId: string | null
+  fallbackWorkspace: WorkspaceSnapshot | null
+}): ResumeExecutionPlan {
+  const {
+    mode,
+    hostKey,
+    agent,
+    resumeId,
+    cwdExists,
+    isStructuredChat,
+    indexedResumeCommand,
+    workspaces,
+    activeWorkspaceId,
+    fallbackWorkspace,
+  } = params
+
+  const hostWorkspaces = workspaces.filter((w) => workspaceHostMatchesHostKey(w.hostId, hostKey))
+  const normCwd = normalizeDirPath(params.originalCwd)
+
+  // Explicit "resume in current workspace" keeps Orca's active workspace on the same host
+  if (mode === 'current-folder') {
+    const activeWs = activeWorkspaceId
+      ? hostWorkspaces.find((w) => w.id === activeWorkspaceId) ?? null
+      : null
+    const chosen = activeWs ?? fallbackWorkspace ?? hostWorkspaces[0] ?? null
+    if (!chosen) return { kind: 'no-workspace' }
+    return {
+      kind: 'agent-resume',
+      workspace: chosen,
+      usedFallbackBecauseMissingCwd: false,
+      missingCwd: null,
+    }
+  }
+
+  // Original working directory recorded and verified missing on host -> fall back and notify user
+  if (normCwd && cwdExists === false) {
+    const chosen = fallbackWorkspace ?? hostWorkspaces[0] ?? null
+    if (!chosen) return { kind: 'no-workspace' }
+    return {
+      kind: 'agent-resume',
+      workspace: chosen,
+      usedFallbackBecauseMissingCwd: true,
+      missingCwd: normCwd,
+    }
+  }
+
+  // Exact match between original cwd and a registered Orca workspace -> use official agent.resume directly in that workspace
+  if (normCwd) {
+    const exactWs = findExactWorkspaceByCwd(workspaces, hostKey, normCwd)
+    if (exactWs) {
+      return {
+        kind: 'agent-resume',
+        workspace: exactWs,
+        usedFallbackBecauseMissingCwd: false,
+        missingCwd: null,
+      }
+    }
+
+    // Original cwd exists (or existence unchecked on unreachable SSH) and differs from any registered workspace:
+    // for standalone CLI / terminal sessions, open an Orca terminal directly inside originalCwd so Codex/Claude/DSH/CodeBuddy/Antigravity start in the exact folder.
+    if (!isStructuredChat) {
+      const hostWs = fallbackWorkspace ?? hostWorkspaces[0] ?? null
+      if (!hostWs) return { kind: 'no-workspace' }
+      return {
+        kind: 'terminal-in-cwd',
+        hostWorkspace: hostWs,
+        cwd: normCwd,
+        command: ensureResumeCommandInCwd(agent, resumeId, normCwd, indexedResumeCommand),
+      }
+    }
+  }
+
+  const chosen = fallbackWorkspace ?? hostWorkspaces[0] ?? null
+  if (!chosen) return { kind: 'no-workspace' }
+  return {
+    kind: 'agent-resume',
+    workspace: chosen,
+    usedFallbackBecauseMissingCwd: false,
+    missingCwd: null,
+  }
+}
+
 export function countFavoritesByHost(favorites: FavoriteItem[]): Record<string, number> {
   const counts: Record<string, number> = { all: favorites.length }
   for (const fav of favorites) {
     counts[fav.hostKey] = (counts[fav.hostKey] ?? 0) + 1
   }
   return counts
-}
-
-export function formatStatusBarText(totalFavorites: number): string {
-  return totalFavorites > 0 ? `收藏 ${totalFavorites}` : '收藏'
-}
-
-export function buildStatusBarTooltip(favorites: FavoriteItem[], hosts: HostInfo[]): string {
-  if (favorites.length === 0) {
-    return '会话收藏：暂无收藏，点击打开面板或按快捷键收藏当前会话'
-  }
-  const counts = countFavoritesByHost(favorites)
-  const parts: string[] = []
-  for (const host of hosts) {
-    const n = counts[host.key] ?? 0
-    if (n > 0) parts.push(`${host.label} ${n}`)
-  }
-  for (const [key, n] of Object.entries(counts)) {
-    if (key === 'all' || n <= 0) continue
-    if (!hosts.some((h) => h.key === key)) {
-      const sample = favorites.find((f) => f.hostKey === key)
-      parts.push(`${sample?.hostLabel ?? key} ${n}`)
-    }
-  }
-  return `已收藏 ${favorites.length} 个会话（${parts.join(' · ')}）\n点击打开或收起收藏面板`
 }
 
 function shellQuote(value: string): string {

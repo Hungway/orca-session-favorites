@@ -31,6 +31,9 @@
       "kind": "agent:launch"
     },
     {
+      "kind": "terminal:send"
+    },
+    {
       "kind": "history:read"
     },
     {
@@ -38,17 +41,6 @@
     }
   ],
   "contributes": {
-    "statusBarItems": [
-      {
-        "id": "favorites",
-        "text": "收藏",
-        "icon": "star",
-        "tone": "neutral",
-        "alignment": "right",
-        "tooltip": "会话收藏：点击打开收藏面板",
-        "command": "open-panel"
-      }
-    ],
     "panels": [
       {
         "id": "favorites-panel",

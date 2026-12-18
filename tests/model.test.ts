@@ -5,12 +5,12 @@ import {
   buildFavoriteId,
   buildHandoffPrompt,
   buildResumeCommand,
-  buildStatusBarTooltip,
   collapseSearchHits,
   countFavoritesByHost,
   deduplicateSessions,
+  ensureResumeCommandInCwd,
   filterByHostAndQuery,
-  formatStatusBarText,
+  findExactWorkspaceByCwd,
   isBotSessionPath,
   isExcludedSessionSource,
   isTempProbePath,
@@ -19,6 +19,7 @@ import {
   normalizeHostKeyFromWorkspaceHostId,
   normalizeHosts,
   parseStoredFavorites,
+  planResumeExecution,
   resolveDesktopWorkspaceId,
   resolveVerifiedResumableSessionId,
   syncFavoritesWithLiveSessions,
@@ -238,7 +239,7 @@ describe('workspace & terminal matching', () => {
     assert.equal(handle, 'term_live')
   })
 
-  it('deduplicates sessions preferring live over history and builds status bar summary', () => {
+  it('deduplicates sessions preferring live over history and counts favorites by host', () => {
     const h = makeSession({ sourceKind: 'history', running: false, terminalId: null, updatedAt: 100 })
     const l = makeSession({ sourceKind: 'live-terminal', running: true, terminalId: 'term_1', updatedAt: 90 })
     const merged = deduplicateSessions([h, l])
@@ -246,10 +247,6 @@ describe('workspace & terminal matching', () => {
     assert.equal(merged[0].running, true)
     assert.equal(merged[0].terminalId, 'term_1')
 
-    const hosts = normalizeHosts([
-      { kind: 'local', id: 'local', platform: 'darwin' },
-      { kind: 'environment', id: 'env-1', name: 'LinuxBox' },
-    ])
     const fav1 = toggleFavoriteInList([], l, 100).favorites
     const fav2 = toggleFavoriteInList(
       fav1,
@@ -257,10 +254,6 @@ describe('workspace & terminal matching', () => {
       200,
     ).favorites
     assert.deepEqual(countFavoritesByHost(fav2), { all: 2, local: 1, 'env:env-1': 1 })
-    assert.equal(formatStatusBarText(2), '收藏 2')
-    const tip = buildStatusBarTooltip(fav2, hosts)
-    assert.match(tip, /本机 Mac 1/)
-    assert.match(tip, /LinuxBox 1/)
   })
 })
 
@@ -748,5 +741,106 @@ describe('resume command, cli worktree selector & handoff prompt', () => {
       nativeIdToParent: new Map(),
     })
     assert.equal(noPrefixHeal.resumableSessionId, null)
+  })
+
+  it('plans resume directly in original cwd for all agents and falls back cleanly when cwd is missing', () => {
+    const workspaces: WorkspaceSnapshot[] = [
+      {
+        id: 'folder:ws-main',
+        kind: 'folder',
+        name: 'tasks',
+        project: null,
+        projectId: null,
+        path: '/Users/dev/workspace',
+        branch: null,
+        hostId: 'local',
+      },
+      {
+        id: 'wt:sub-repo',
+        kind: 'worktree',
+        name: 'sub-repo',
+        project: 'demo',
+        projectId: 'p1',
+        path: '/Users/dev/workspace/sub-repo',
+        branch: 'main',
+        hostId: 'local',
+      },
+    ]
+
+    // 1. Exact workspace match -> official agent.resume directly in that workspace
+    assert.equal(findExactWorkspaceByCwd(workspaces, 'local', '/Users/dev/workspace/sub-repo/')?.id, 'wt:sub-repo')
+    const exactPlan = planResumeExecution({
+      mode: 'folder',
+      hostKey: 'local',
+      agent: 'codex',
+      resumeId: 'codex-1',
+      originalCwd: '/Users/dev/workspace/sub-repo',
+      cwdExists: true,
+      isStructuredChat: false,
+      workspaces,
+      activeWorkspaceId: 'folder:ws-main',
+      fallbackWorkspace: workspaces[0],
+    })
+    assert.equal(exactPlan.kind, 'agent-resume')
+    if (exactPlan.kind === 'agent-resume') {
+      assert.equal(exactPlan.workspace.id, 'wt:sub-repo')
+      assert.equal(exactPlan.usedFallbackBecauseMissingCwd, false)
+    }
+
+    // 2. Original cwd exists outside registered workspaces (or inside an unregistered subdir) -> terminal-in-cwd
+    const codexOutside = planResumeExecution({
+      mode: 'folder',
+      hostKey: 'local',
+      agent: 'codex',
+      resumeId: 'codex-2',
+      originalCwd: '/Users/dev/notes/my app',
+      cwdExists: true,
+      isStructuredChat: false,
+      indexedResumeCommand: "cd '/Users/dev/notes/my app' && codex resume 'codex-2'",
+      workspaces,
+      activeWorkspaceId: 'folder:ws-main',
+      fallbackWorkspace: workspaces[0],
+    })
+    assert.equal(codexOutside.kind, 'terminal-in-cwd')
+    if (codexOutside.kind === 'terminal-in-cwd') {
+      assert.equal(codexOutside.cwd, '/Users/dev/notes/my app')
+      assert.equal(codexOutside.command, "cd '/Users/dev/notes/my app' && codex resume 'codex-2'")
+    }
+
+    // Antigravity indexed resume_command omits `cd`, so ensureResumeCommandInCwd must prepend `cd <cwd> &&`
+    assert.equal(
+      ensureResumeCommandInCwd('antigravity', 'agy-1', '/Users/dev/other', "agy --conversation 'agy-1'"),
+      "cd /Users/dev/other && agy --conversation 'agy-1'",
+    )
+    // DSH indexed resume_command preserves DSH_HOME and backend flags inside original cwd
+    assert.equal(
+      ensureResumeCommandInCwd(
+        'dsh',
+        'dsh-1',
+        '/Users/dev/workspace/child-dir',
+        "cd '/Users/dev/workspace/child-dir' && DSH_HOME='/Users/dev/.dsh' dsh-tui --backend=dsh --resume 'dsh-1'",
+      ),
+      "cd /Users/dev/workspace/child-dir && DSH_HOME='/Users/dev/.dsh' dsh-tui --backend=dsh --resume 'dsh-1'",
+    )
+
+    // 3. Original cwd does NOT exist -> falls back to workspace and marks missingCwd for user notice
+    const missingPlan = planResumeExecution({
+      mode: 'folder',
+      hostKey: 'local',
+      agent: 'claude',
+      resumeId: 'claude-1',
+      originalCwd: '/Users/dev/deleted-folder',
+      cwdExists: false,
+      isStructuredChat: false,
+      workspaces,
+      activeWorkspaceId: 'folder:ws-main',
+      fallbackWorkspace: workspaces[0],
+    })
+    assert.equal(missingPlan.kind, 'agent-resume')
+    if (missingPlan.kind === 'agent-resume') {
+      assert.equal(missingPlan.workspace.id, 'folder:ws-main')
+      assert.equal(missingPlan.usedFallbackBecauseMissingCwd, true)
+      assert.equal(missingPlan.missingCwd, '/Users/dev/deleted-folder')
+    }
   })
 })
