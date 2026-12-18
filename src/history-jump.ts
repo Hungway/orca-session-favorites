@@ -5,7 +5,16 @@ import type { HistoryJumpRequest, HistoryJumpResult } from './types.ts'
 export function writeSystemClipboard(text: string): Promise<boolean> {
   if (process.platform !== 'darwin' || !text) return Promise.resolve(false)
   return new Promise((resolve) => {
-    const child = spawn('pbcopy', [], { stdio: ['pipe', 'ignore', 'ignore'] })
+    // Electron/GUI workers launched on macOS often lack UTF-8 locale vars; pbcopy drops non-ASCII without them
+    const child = spawn('/usr/bin/pbcopy', [], {
+      stdio: ['pipe', 'ignore', 'ignore'],
+      env: {
+        ...process.env,
+        LANG: 'en_US.UTF-8',
+        LC_ALL: 'en_US.UTF-8',
+        LC_CTYPE: 'UTF-8',
+      },
+    })
     let settled = false
     const finish = (ok: boolean) => {
       if (settled) return
