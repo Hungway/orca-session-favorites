@@ -1256,7 +1256,7 @@
             if (res && res.ok) {
               showToast('已复制并跳转到智能体会话历史')
             } else {
-              showToast('已复制，未能自动跳转')
+              showToast((res && res.message) || '已复制，未能自动跳转')
             }
           } catch {
             showToast('已复制，未能自动跳转')

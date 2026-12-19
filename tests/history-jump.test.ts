@@ -146,6 +146,7 @@ function createMockOrcaDom(opts: {
   initialScope?: '工作区' | '项目' | '全部'
   hostsInMenu?: string[]
   includeVaultTab?: boolean
+  includeBotTabs?: boolean
   includeSearchInput?: boolean
   includeHostSwitcher?: boolean
 } = {}) {
@@ -172,6 +173,12 @@ function createMockOrcaDom(opts: {
         'data-activity-item-id': 'vault',
         'aria-label': '智能体',
       }),
+    )
+  }
+
+  if (opts.includeBotTabs) {
+    header.appendChild(
+      new MockElement('button', { 'data-activity-item-id': 'bot-chats', 'aria-label': 'Chats' }),
     )
   }
 
@@ -441,5 +448,15 @@ describe('history jump host matching & renderer automation', () => {
     )
     assert.equal(r2.ok, false)
     assert.equal(r2.reason, 'vault-tab-not-found')
+  })
+
+  it('reports the Bot page, which has no session history tab, without leaving Favorites', async () => {
+    const dom = createMockOrcaDom({ includeVaultTab: false, includeBotTabs: true })
+    const res = await dom.runScript(
+      buildHistoryJumpRendererScript({ title: 'Demo', hostKey: 'local' }),
+    )
+    assert.equal(res.ok, false)
+    assert.equal(res.reason, 'bot-page')
+    assert.equal(dom.getState().activeTab, 'plugin:demo.favorites/favorites-panel')
   })
 })

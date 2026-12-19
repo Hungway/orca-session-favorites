@@ -202,7 +202,13 @@ export function buildHistoryJumpRendererScript(target: HistoryJumpRequest): stri
     };
 
     const vaultTab = findVaultTab();
-    if (!vaultTab) return { ok: false, reason: 'vault-tab-not-found' };
+    if (!vaultTab) {
+      // Bot pages have their own sidebar tabs (ids start with "bot-") and no session history tab.
+      const onBotPage = [...document.querySelectorAll('button[data-activity-item-id]')].some(
+        (b) => (b.getAttribute('data-activity-item-id') || '').startsWith('bot-'),
+      );
+      return { ok: false, reason: onBotPage ? 'bot-page' : 'vault-tab-not-found' };
+    }
     if (vaultTab.getAttribute('aria-current') !== 'page') {
       vaultTab.click();
       switchedTab = true;
@@ -570,7 +576,10 @@ export function jumpToOrcaAgentHistory(target: HistoryJumpRequest): Promise<Hist
         return {
           ok: false,
           reason: result?.reason || 'dom-action-failed',
-          message: '已复制，未能自动跳转',
+          message:
+            result?.reason === 'bot-page'
+              ? '已复制，请至项目页面进行跳转'
+              : '已复制，未能自动跳转',
         }
       } catch (err: any) {
         if (attempt === 0) {
