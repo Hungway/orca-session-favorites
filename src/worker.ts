@@ -82,6 +82,7 @@ export default function activate(orca: OrcaWorkerApi) {
   let nativeIdToParent = new Map<string, SessionRecord>()
   let excludedSessionIds = new Set<string>()
   let excludedWorkspaceIds = new Set<string>()
+  let botSessionNames = new Map<string, string>()
   let nonResumableSessionIds = new Set<string>()
   let activeHostKey = 'local'
   let activeWorkspaceId: string | null = null
@@ -142,6 +143,7 @@ export default function activate(orca: OrcaWorkerApi) {
       title: s.title,
       workspaceId: s.workspaceId,
       workspaceName: s.workspaceName,
+      botName: s.botName ?? null,
       cwd: s.cwd,
       branch: s.branch,
       snippet: s.snippet && s.snippet.length > 100 ? `${s.snippet.slice(0, 100)}…` : s.snippet,
@@ -274,6 +276,7 @@ export default function activate(orca: OrcaWorkerApi) {
         const nextExcludedSessions = new Set<string>()
         const nextExcludedWorkspaces = new Set<string>(baseExcludedWorkspaces)
         const nextNonResumable = new Set<string>()
+        const nextBotSessionNames = new Map<string, string>()
         for (const autoEx of perHostAutoExcl) {
           for (const sid of autoEx.sessionIds) nextExcludedSessions.add(sid)
           for (const wsId of autoEx.workspaceIds) nextExcludedWorkspaces.add(wsId)
@@ -282,7 +285,9 @@ export default function activate(orca: OrcaWorkerApi) {
           for (const sid of storeRes.excludedSessionIds) nextExcludedSessions.add(sid)
           for (const wsId of storeRes.excludedWorkspaceIds) nextExcludedWorkspaces.add(wsId)
           for (const nid of storeRes.nonResumableIds) nextNonResumable.add(nid)
+          for (const [id, name] of storeRes.botSessionNames) nextBotSessionNames.set(id, name)
         }
+        botSessionNames = nextBotSessionNames
         excludedSessionIds = nextExcludedSessions
         excludedWorkspaceIds = nextExcludedWorkspaces
         nonResumableSessionIds = nextNonResumable
@@ -409,6 +414,7 @@ export default function activate(orca: OrcaWorkerApi) {
           nativeIdToParent,
           excludedSessionIds,
           excludedWorkspaceIds,
+          botSessionNames,
         )
 
         // Keep favorite metadata (terminal handles, verified resumableSessionId, workspace names, counts) fresh
@@ -687,7 +693,15 @@ export default function activate(orca: OrcaWorkerApi) {
       hostKey === 'all' ? hosts : hosts.filter((h) => h.key === hostKey)
     const responses = await Promise.all(
       targetHosts.map((h) =>
-        searchSessionsOnHost(h, query, workspaces, 40, excludedSessionIds, excludedWorkspaceIds),
+        searchSessionsOnHost(
+          h,
+          query,
+          workspaces,
+          40,
+          excludedSessionIds,
+          excludedWorkspaceIds,
+          botSessionNames,
+        ),
       ),
     )
     const merged = collapseSearchHits(
@@ -702,6 +716,7 @@ export default function activate(orca: OrcaWorkerApi) {
           cwd: s.cwd,
           excludedSessionIds,
           excludedWorkspaceIds,
+          allowedBotSessionIds: botSessionNames,
         }),
     )
     const firstErr = responses.find((r) => r.error)?.error ?? null

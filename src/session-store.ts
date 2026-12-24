@@ -52,7 +52,7 @@ export function resolveSshAliasForHost(hostName: string): string | null {
   }
 }
 
-const PY_LIST_SESSIONS_SCRIPT = String.raw`
+export const PY_LIST_SESSIONS_SCRIPT = String.raw`
 import os, sys, json, sqlite3
 
 def pick_orca_dir(override):
@@ -84,6 +84,142 @@ parents = {}
 chain_map = {}
 excluded_workspaces = set()
 excluded_session_ids = set()
+bot_sessions = {}
+
+LOOK_AROUND_MARK = "Look around: find what is waiting on your owner"
+TIDY_UP_MARK = "Tidy-up: tidy your memory"
+
+def ro_connect(path):
+    uri_path = path.replace("%", "%25").replace(" ", "%20").replace("?", "%3F").replace("#", "%23")
+    return sqlite3.connect("file:" + uri_path + "?mode=ro", uri=True, timeout=3.0)
+
+def load_bot_context(base_dir):
+    """Read Orca's own Bot bookkeeping (read-only) so each Bot session can be classified by source."""
+    ctx = {
+        "ws_to_bot": {},      # "folder:<id>" -> bot name
+        "group_ws": set(),    # group chat folder workspaces
+        "main_chats": set(),  # each bot's current main chat
+        "group_sids": set(),  # every group member session, current and former
+        "look_tidy": set(),   # Look around and Tidy-up runs Orca tracks
+        "auto_runs": set(),   # automation run sessions
+        "workers": set(),     # orchestration worker sessions
+    }
+    profiles_dir = os.path.join(base_dir, "profiles")
+    if os.path.isdir(profiles_dir):
+        for name in sorted(os.listdir(profiles_dir)):
+            ppath = os.path.join(profiles_dir, name, "profile-state.db")
+            if not os.path.exists(ppath):
+                continue
+            try:
+                pcon = ro_connect(ppath)
+                for domain in ("bots", "botsNewerAgents"):
+                    row = pcon.execute("SELECT payload FROM profile_state_documents WHERE domain=?", (domain,)).fetchone()
+                    if not row:
+                        continue
+                    for b in json.loads(row[0]) or []:
+                        if not isinstance(b, dict):
+                            continue
+                        fw = b.get("folderWorkspaceId")
+                        bname = b.get("name") if isinstance(b.get("name"), str) else ""
+                        if isinstance(fw, str) and fw and bname.strip():
+                            ctx["ws_to_bot"]["folder:" + fw] = bname.strip()
+                        if isinstance(b.get("chatSessionId"), str) and b["chatSessionId"]:
+                            ctx["main_chats"].add(b["chatSessionId"])
+                try:
+                    for (payload,) in pcon.execute("SELECT payload FROM profile_state_automation_runs"):
+                        run = json.loads(payload)
+                        for k in ("chatSessionId", "terminalSessionId"):
+                            v = run.get(k)
+                            if isinstance(v, str) and v:
+                                ctx["auto_runs"].add(v)
+                except Exception:
+                    pass
+                pcon.close()
+            except Exception:
+                pass
+    odb = os.path.join(base_dir, "orchestration.db")
+    if os.path.exists(odb):
+        try:
+            ocon = ro_connect(odb)
+            try:
+                for (rec,) in ocon.execute("SELECT record FROM bot_groups"):
+                    g = json.loads(rec)
+                    fw = g.get("folderWorkspaceId")
+                    if isinstance(fw, str) and fw:
+                        ctx["group_ws"].add("folder:" + fw)
+                    member_lists = [g.get("members") or []] + [(t or {}).get("members") or [] for t in (g.get("threads") or [])]
+                    for members in member_lists:
+                        for m in members:
+                            v = (m or {}).get("sessionId")
+                            if isinstance(v, str) and v:
+                                ctx["group_sids"].add(v)
+                    for v in g.get("formerSessionIds") or []:
+                        if isinstance(v, str) and v:
+                            ctx["group_sids"].add(v)
+            except Exception:
+                pass
+            try:
+                for (v,) in ocon.execute("SELECT assignee_orca_session_id FROM dispatch_contexts WHERE assignee_orca_session_id IS NOT NULL"):
+                    if isinstance(v, str) and v:
+                        ctx["workers"].add(v)
+            except Exception:
+                pass
+            ocon.close()
+        except Exception:
+            pass
+    try:
+        with open(os.path.join(base_dir, "bot-look-around.json"), "r", encoding="utf-8") as fh:
+            la = json.load(fh)
+        for b in (la.get("bots") or {}).values():
+            for part in (b, b.get("tidyUp") or {}):
+                for r in part.get("runs") or []:
+                    v = (r or {}).get("sessionId")
+                    if isinstance(v, str) and v:
+                        ctx["look_tidy"].add(v)
+                for v in part.get("pastSessionIds") or []:
+                    if isinstance(v, str) and v:
+                        ctx["look_tidy"].add(v)
+    except Exception:
+        pass
+    return ctx
+
+bot_ctx = load_bot_context(base)
+
+def is_look_or_tidy(sid, r):
+    if sid in bot_ctx["look_tidy"]:
+        return True
+    name = r.get("conversationName") if isinstance(r.get("conversationName"), str) else ""
+    prompt = (r.get("lastTurn") or {}).get("prompt") or ""
+    if not isinstance(prompt, str):
+        prompt = ""
+    return (name == "Look around" and LOOK_AROUND_MARK in prompt) or (name == "Tidy-up" and TIDY_UP_MARK in prompt)
+
+def is_botish(r):
+    launch_dir = r.get("launchDirectory") if isinstance(r.get("launchDirectory"), str) else ""
+    return "/.orca/bots/" in launch_dir or bool(r.get("instructionsKey")) or bool(r.get("botContextKeys"))
+
+def classify_bot_record(sid, r, ws_id):
+    """Returns (excluded, bot_name). Bot main chats (current and replaced) and side chats are kept;
+    group member sessions, Look around, Tidy-up, automation runs and workers stay excluded."""
+    bot_name = bot_ctx["ws_to_bot"].get(ws_id)
+    is_group = (
+        sid.startswith("bot-group-member-")
+        or sid.startswith("bot-group-thread-")
+        or sid in bot_ctx["group_sids"]
+        or (ws_id and ws_id in bot_ctx["group_ws"])
+    )
+    if is_group or is_look_or_tidy(sid, r):
+        return True, None
+    if r.get("automationId") or r.get("automationRunId"):
+        return True, None
+    if sid in bot_ctx["auto_runs"] and sid not in bot_ctx["main_chats"]:
+        return True, None
+    if bot_name:
+        if sid in bot_ctx["workers"]:
+            return True, None
+        return False, bot_name
+    # Bot-shaped records whose Bot no longer exists cannot be attributed, so they stay hidden.
+    return is_botish(r), None
 
 if os.path.exists(domain_db):
     try:
@@ -113,18 +249,16 @@ if os.path.exists(domain_db):
             if (loc.get("executionHostId") or "local") != "local":
                 continue
             ws_id = loc.get("workspaceId") or ""
-            is_bot = (
-                sid.startswith("bot-group-member-")
-                or bool(r.get("instructionsKey"))
-                or bool(r.get("botContextKeys"))
-            )
-            is_auto = bool(r.get("automationId")) or bool(r.get("automationRunId"))
-            if is_bot and ws_id:
+            is_excluded, bot_name = classify_bot_record(sid, r, ws_id)
+            # Workspaces owned by a Bot, a group or a deleted Bot hide their other rows (search-only rows,
+            # provider files); the Bot chats kept above are re-allowed by id through botSessions.
+            owned_by_bot = bool(bot_ctx["ws_to_bot"].get(ws_id)) or ws_id in bot_ctx["group_ws"] or is_botish(r)
+            if ws_id and owned_by_bot:
                 excluded_workspaces.add(ws_id)
-            raw_domain_rows.append((sid, r, adopted, ws_id, is_bot or is_auto))
+            raw_domain_rows.append((sid, r, adopted, ws_id, is_excluded, bot_name))
 
         parsed_domain = []
-        for sid, r, adopted, ws_id, is_bot_or_auto in raw_domain_rows:
+        for sid, r, adopted, ws_id, is_bot_or_auto, bot_name in raw_domain_rows:
             try:
                 chain_ids = []
                 seen_c = set()
@@ -137,7 +271,7 @@ if os.path.exists(domain_db):
                             chain_ids.append(v.strip())
                 latest_native = (adopted.strip() if isinstance(adopted, str) and adopted.strip() else (chain_ids[-1] if chain_ids else None))
 
-                if is_bot_or_auto or (ws_id and ws_id in excluded_workspaces):
+                if is_bot_or_auto or (not bot_name and ws_id and ws_id in excluded_workspaces):
                     excluded_session_ids.add(sid)
                     if latest_native:
                         excluded_session_ids.add(latest_native)
@@ -147,14 +281,20 @@ if os.path.exists(domain_db):
 
                 forked_from = r.get("forkedFrom")
                 forked_from_sid = forked_from.get("sessionId").strip() if isinstance(forked_from, dict) and isinstance(forked_from.get("sessionId"), str) and forked_from.get("sessionId").strip() else None
-                parsed_domain.append((sid, r, ws_id, chain_ids, latest_native, forked_from_sid))
+                if bot_name:
+                    bot_sessions[sid] = bot_name
+                    if latest_native:
+                        bot_sessions[latest_native] = bot_name
+                    for cid in chain_ids:
+                        bot_sessions[cid] = bot_name
+                parsed_domain.append((sid, r, ws_id, chain_ids, latest_native, forked_from_sid, bot_name))
             except Exception:
                 continue
 
         # Collapse un-started forks (forkedFrom set, no adopted native handle, empty handle chain) into their root parent
         unstarted_fork_target = {}
         all_non_excluded_sids = {sid for sid, *_ in parsed_domain}
-        for sid, r, ws_id, chain_ids, latest_native, forked_from_sid in parsed_domain:
+        for sid, r, ws_id, chain_ids, latest_native, forked_from_sid, _bot_name in parsed_domain:
             if forked_from_sid and latest_native is None and len(chain_ids) == 0:
                 unstarted_fork_target[sid] = forked_from_sid
 
@@ -171,7 +311,7 @@ if os.path.exists(domain_db):
                 cur = nxt
             return cur, False
 
-        for sid, r, ws_id, chain_ids, latest_native, forked_from_sid in parsed_domain:
+        for sid, r, ws_id, chain_ids, latest_native, forked_from_sid, bot_name in parsed_domain:
             if sid in unstarted_fork_target:
                 root_sid, is_excl = resolve_fork_root(sid)
                 if is_excl:
@@ -211,6 +351,7 @@ if os.path.exists(domain_db):
                     "snippet": snippet,
                     "chainIds": chain_ids,
                     "forkedFromSessionId": forked_from_sid,
+                    "botName": bot_name,
                 }
                 parents[sid] = info
                 chain_map[sid] = sid
@@ -284,6 +425,7 @@ print(json.dumps({
     "searchRows": search_rows,
     "excludedWorkspaces": list(excluded_workspaces),
     "excludedSessionIds": list(excluded_session_ids),
+    "botSessions": bot_sessions,
 }, ensure_ascii=False))
 `
 
@@ -452,6 +594,7 @@ interface RawParentEntry {
   snippet: string
   chainIds: string[]
   forkedFromSessionId?: string | null
+  botName?: string | null
 }
 
 interface RawSearchEntry {
@@ -478,6 +621,8 @@ export interface HostStoreLoadResult {
   excludedSessionIds: Set<string>
   excludedWorkspaceIds: Set<string>
   nonResumableIds: Set<string>
+  /** Bot main chat / side chat ids (Orca id, provider ids) -> owning Bot name */
+  botSessionNames: Map<string, string>
 }
 
 function parseTimestampMs(raw: string | number | null | undefined): number {
@@ -517,6 +662,7 @@ export async function loadCompleteSessionsFromHostStore(
       excludedSessionIds: emptyExcludedSessions,
       excludedWorkspaceIds: emptyExcludedWorkspaces,
       nonResumableIds: new Set(),
+      botSessionNames: new Map(),
     }
   }
 
@@ -530,6 +676,7 @@ export async function loadCompleteSessionsFromHostStore(
       excludedSessionIds: emptyExcludedSessions,
       excludedWorkspaceIds: emptyExcludedWorkspaces,
       nonResumableIds: new Set(),
+      botSessionNames: new Map(),
     }
   }
 
@@ -540,6 +687,7 @@ export async function loadCompleteSessionsFromHostStore(
     searchRows?: RawSearchEntry[]
     excludedWorkspaces?: string[]
     excludedSessionIds?: string[]
+    botSessions?: Record<string, string>
   }
   try {
     payload = JSON.parse(run.stdout)
@@ -551,6 +699,7 @@ export async function loadCompleteSessionsFromHostStore(
       excludedSessionIds: emptyExcludedSessions,
       excludedWorkspaceIds: emptyExcludedWorkspaces,
       nonResumableIds: new Set(),
+      botSessionNames: new Map(),
     }
   }
   if (!payload?.ok) {
@@ -561,6 +710,7 @@ export async function loadCompleteSessionsFromHostStore(
       excludedSessionIds: emptyExcludedSessions,
       excludedWorkspaceIds: emptyExcludedWorkspaces,
       nonResumableIds: new Set(),
+      botSessionNames: new Map(),
     }
   }
 
@@ -571,6 +721,10 @@ export async function loadCompleteSessionsFromHostStore(
   const excludedWorkspaceIds = new Set<string>(extraExcludedWorkspaceIds)
   for (const wsId of payload.excludedWorkspaces ?? []) {
     if (typeof wsId === 'string' && wsId) excludedWorkspaceIds.add(wsId)
+  }
+  const botSessionNames = new Map<string, string>()
+  for (const [id, name] of Object.entries(payload.botSessions ?? {})) {
+    if (id && typeof name === 'string' && name) botSessionNames.set(id, name)
   }
 
   const parentsById = new Map<string, RawParentEntry>()
@@ -583,6 +737,7 @@ export async function loadCompleteSessionsFromHostStore(
         workspaceId: p.workspaceId,
         excludedSessionIds,
         excludedWorkspaceIds,
+        allowedBotSessionIds: botSessionNames,
       })
     ) {
       excludedSessionIds.add(p.orcaSessionId)
@@ -669,6 +824,7 @@ export async function loadCompleteSessionsFromHostStore(
         messageCount: msgCount,
         excludedSessionIds,
         excludedWorkspaceIds,
+        allowedBotSessionIds: botSessionNames,
       })
     ) {
       // Record excluded row IDs so fallback APIs without cwd/filePath (e.g. agent.listSessions) never re-inject them
@@ -727,6 +883,11 @@ export async function loadCompleteSessionsFromHostStore(
       workspaceId: wsId,
       workspaceName:
         matchedWs?.name ?? (row.cwd ? row.cwd.split('/').filter(Boolean).pop() ?? null : null),
+      botName:
+        parent?.botName ??
+        botSessionNames.get(effectiveId) ??
+        botSessionNames.get(row.sessionId) ??
+        null,
       cwd: row.cwd ?? matchedWs?.path ?? null,
       branch: row.branch ?? matchedWs?.branch ?? null,
       snippet: cleanSnippet(row.snippet || parent?.snippet),
@@ -763,6 +924,7 @@ export async function loadCompleteSessionsFromHostStore(
         resumableSessionId: mergedResumableId,
         workspaceId: primary.workspaceId ?? secondary.workspaceId,
         workspaceName: primary.workspaceName ?? secondary.workspaceName,
+        botName: primary.botName ?? secondary.botName ?? null,
         cwd: primary.cwd ?? secondary.cwd,
         branch: primary.branch ?? secondary.branch,
         snippet: primary.snippet ?? secondary.snippet,
@@ -797,6 +959,7 @@ export async function loadCompleteSessionsFromHostStore(
         messageCount: parent.messageCount,
         excludedSessionIds,
         excludedWorkspaceIds,
+        allowedBotSessionIds: botSessionNames,
       })
     ) {
       continue
@@ -818,6 +981,7 @@ export async function loadCompleteSessionsFromHostStore(
       title,
       workspaceId: wsId,
       workspaceName: matchedWs?.name ?? null,
+      botName: parent.botName ?? null,
       cwd: matchedWs?.path ?? null,
       branch: matchedWs?.branch ?? null,
       snippet: cleanSnippet(parent.snippet),
@@ -857,6 +1021,7 @@ export async function loadCompleteSessionsFromHostStore(
     excludedSessionIds,
     excludedWorkspaceIds,
     nonResumableIds,
+    botSessionNames,
   }
 }
 

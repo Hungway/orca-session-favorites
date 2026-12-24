@@ -157,7 +157,8 @@ export function isTempProbePath(
 
 /**
  * Pure source-based exclusion (never matches user titles or message content):
- * excludes Bot sessions, scheduled automation runs, temporary probe directories, and 0-message stubs.
+ * excludes Bot background sources (group members, Look around, Tidy-up, automation runs, workers),
+ * temporary probe directories, and 0-message stubs. Bot main chats and side chats pass via allowedBotSessionIds.
  */
 export function isExcludedSessionSource(params: {
   sessionId?: string | null | undefined
@@ -168,6 +169,8 @@ export function isExcludedSessionSource(params: {
   messageCount?: number | null | undefined
   excludedSessionIds?: ReadonlySet<string>
   excludedWorkspaceIds?: ReadonlySet<string>
+  /** Bot main chats and side chats Orca attributes to a Bot; these skip the Bot source exclusions. */
+  allowedBotSessionIds?: { has(id: string): boolean }
 }): boolean {
   const sid = (params.sessionId ?? '').trim()
   const oid = (params.orcaSessionId ?? '').trim()
@@ -175,6 +178,14 @@ export function isExcludedSessionSource(params: {
 
   if (sid.startsWith('bot-group-member-') || oid.startsWith('bot-group-member-')) {
     return true
+  }
+  const allowedBot = Boolean(
+    params.allowedBotSessionIds &&
+      ((sid && params.allowedBotSessionIds.has(sid)) || (oid && params.allowedBotSessionIds.has(oid))),
+  )
+  if (allowedBot) {
+    if (isTempProbePath(params.cwd, params.filePath)) return true
+    return typeof params.messageCount === 'number' && params.messageCount <= 0
   }
   if (params.excludedSessionIds) {
     if ((sid && params.excludedSessionIds.has(sid)) || (oid && params.excludedSessionIds.has(oid))) {
@@ -339,6 +350,7 @@ export function parseStoredFavorites(raw: unknown): FavoriteItem[] {
       workspaceId: typeof e.workspaceId === 'string' && e.workspaceId ? e.workspaceId : null,
       workspaceName:
         typeof e.workspaceName === 'string' && e.workspaceName ? e.workspaceName : null,
+      botName: typeof e.botName === 'string' && e.botName ? e.botName : null,
       cwd: typeof e.cwd === 'string' && e.cwd ? e.cwd : null,
       branch: typeof e.branch === 'string' && e.branch ? e.branch : null,
       snippet: typeof e.snippet === 'string' && e.snippet ? e.snippet : null,
@@ -380,6 +392,7 @@ export function sessionToFavorite(session: SessionRecord, now = Date.now()): Fav
     note: null,
     workspaceId: session.workspaceId,
     workspaceName: session.workspaceName,
+    botName: session.botName ?? null,
     cwd: session.cwd,
     branch: session.branch,
     snippet: session.snippet,
@@ -617,6 +630,7 @@ export function syncFavoritesWithLiveSessions(
       terminalId: live.running ? live.terminalId ?? fav.terminalId : null,
       workspaceId: live.workspaceId ?? fav.workspaceId,
       workspaceName: live.workspaceName ?? fav.workspaceName,
+      botName: live.botName ?? fav.botName ?? null,
       cwd: live.cwd ?? fav.cwd,
       branch: live.branch ?? fav.branch,
       createdAt: minPositiveTimestamp(fav.createdAt, live.createdAt),
@@ -788,6 +802,7 @@ export function mergeCompleteAndCliSessions(
   nativeIdToParent: Map<string, SessionRecord>,
   excludedSessionIds?: ReadonlySet<string>,
   excludedWorkspaceIds?: ReadonlySet<string>,
+  allowedBotSessionIds?: { has(id: string): boolean },
 ): SessionRecord[] {
   const byKey = new Map<string, SessionRecord>()
   const byOrcaId = new Map<string, SessionRecord>()
@@ -810,6 +825,7 @@ export function mergeCompleteAndCliSessions(
         messageCount: s.messageCount,
         excludedSessionIds,
         excludedWorkspaceIds,
+        allowedBotSessionIds,
       })
     ) {
       continue
@@ -831,6 +847,7 @@ export function mergeCompleteAndCliSessions(
         messageCount: cli.messageCount ?? 0,
         excludedSessionIds,
         excludedWorkspaceIds,
+        allowedBotSessionIds,
       })
     ) {
       continue
@@ -876,6 +893,7 @@ export function mergeCompleteAndCliSessions(
         cwd: live.cwd,
         excludedSessionIds,
         excludedWorkspaceIds,
+        allowedBotSessionIds,
       })
     ) {
       continue

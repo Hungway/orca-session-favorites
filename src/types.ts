@@ -49,6 +49,8 @@ export interface SessionRecord {
   title: string
   workspaceId: string | null
   workspaceName: string | null
+  /** Owning Orca Bot name for a Bot main chat or side chat; null for ordinary sessions */
+  botName?: string | null
   cwd: string | null
   branch: string | null
   snippet: string | null
@@ -76,6 +78,7 @@ export interface FavoriteItem {
   note: string | null
   workspaceId: string | null
   workspaceName: string | null
+  botName?: string | null
   cwd: string | null
   branch: string | null
   snippet: string | null

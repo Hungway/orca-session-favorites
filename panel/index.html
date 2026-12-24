@@ -581,6 +581,16 @@
         color: var(--host-r2-fg);
       }
 
+      .tag-bot {
+        color: var(--fg);
+        font-weight: 500;
+      }
+
+      .tag-bot svg {
+        flex-shrink: 0;
+        color: var(--fg-muted);
+      }
+
       .ws-square {
         width: 6px;
         height: 6px;
@@ -1162,6 +1172,7 @@
         }
 
         const ICONS = {
+          bot: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V4"/><path d="M9 14h.01"/><path d="M15 14h.01"/></svg>',
           play: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4.5 19.5 12 7 19.5z"/></svg>',
           handoff: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v6"/><path d="M9 10h6"/></svg>',
           chevron: '<svg class="chevron-svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
@@ -1215,6 +1226,7 @@
             item.note,
             item.agent,
             item.workspaceName,
+            item.botName,
             item.branch,
             item.hostLabel,
             item.snippet,
@@ -1624,7 +1636,18 @@
                 '</span>',
             )
           }
-          if (item.workspaceName) {
+          if (item.botName) {
+            // Bot chats live in the Bot's own folder workspace, so the Bot name replaces the workspace tag.
+            tags.push(
+              '<span class="tag tag-bot" title="Orca Bot：' +
+                escapeHtml(item.botName) +
+                '">' +
+                ICONS.bot +
+                '<span>' +
+                escapeHtml(item.botName) +
+                '</span></span>',
+            )
+          } else if (item.workspaceName) {
             tags.push(
               '<span class="tag" title="' +
                 escapeHtml(item.cwd || item.workspaceName) +

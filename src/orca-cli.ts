@@ -265,6 +265,7 @@ export async function searchSessionsOnHost(
   limit = 40,
   excludedSessionIds?: ReadonlySet<string>,
   excludedWorkspaceIds?: ReadonlySet<string>,
+  botSessionNames?: ReadonlyMap<string, string>,
 ): Promise<{ sessions: SessionRecord[]; error?: string }> {
   const trimmed = query.trim()
   if (!trimmed) return { sessions: [] }
@@ -330,10 +331,15 @@ export async function searchSessionsOnHost(
         messageCount: msgCount ?? 1,
         excludedSessionIds,
         excludedWorkspaceIds,
+        allowedBotSessionIds: botSessionNames,
       })
     ) {
       continue
     }
+    const botName =
+      (structuredId ? botSessionNames?.get(structuredId) : undefined) ??
+      botSessionNames?.get(hit.sessionId) ??
+      null
 
     sessions.push({
       favoriteId: buildFavoriteId(host.key, agent, structuredId || hit.sessionId),
@@ -349,6 +355,7 @@ export async function searchSessionsOnHost(
       title,
       workspaceId: wsId,
       workspaceName: matchedWorkspace?.name ?? (hit.cwd ? hit.cwd.split('/').pop() ?? null : null),
+      botName,
       cwd: hit.cwd ?? null,
       branch: hit.branch ?? null,
       snippet,

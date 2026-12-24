@@ -83,7 +83,7 @@ const fixtureFavorite = {
   turnCount: 6,
 }
 
-async function loadPanel() {
+async function loadPanel(favorites: unknown[] = [fixtureFavorite]) {
   const ids = ['serverBar', 'viewTabs', 'searchInput', 'searchClear', 'refreshBtn', 'list', 'menuHost', 'toast']
   const els = new Map(ids.map((id) => [id, new FakeEl(id)]))
   const requests: Array<{ method: string; params: unknown }> = []
@@ -91,7 +91,7 @@ async function loadPanel() {
     hosts: [{ key: 'local', label: '本机', kind: 'local', online: true }],
     workspaces: [],
     activeHostKey: 'local',
-    favorites: [fixtureFavorite],
+    favorites,
     liveSessions: [],
     historySessions: [],
     updatedAt: Date.now(),
@@ -207,5 +207,30 @@ describe('panel card actions', () => {
     assert.match(menu, /data-menu-act="handoff"[\s\S]*?交接给智能体/)
     await els.get('menuHost')!.fire('click', target({ 'data-menu-act': 'handoff' }))
     assert.match(els.get('list')!.innerHTML, /data-handoff-form=/)
+  })
+})
+
+describe('panel Bot tag', () => {
+  it('labels Bot chats with the Bot name instead of the workspace tag, and matches it in search', async () => {
+    const botFavorite = {
+      ...fixtureFavorite,
+      id: 'local::antigravity::demo-bot-chat',
+      sessionId: 'demo-bot-chat',
+      agent: 'antigravity',
+      title: '示例 Bot 主聊天',
+      workspaceName: '示例工作区',
+      botName: '示例助手',
+    }
+    const { els } = await loadPanel([botFavorite, fixtureFavorite])
+    const list = els.get('list')!.innerHTML
+    const botCard = list.split('<article class="card">')[1]
+    assert.match(botCard, /class="tag tag-bot"[^>]*>[\s\S]*?<span>示例助手<\/span>/)
+    assert.doesNotMatch(botCard, /示例工作区/)
+    const input = els.get('searchInput')!
+    input.value = '示例助手'
+    await input.fire('input', {})
+    const filtered = els.get('list')!.innerHTML
+    assert.equal(filtered.split('<article class="card">').length - 1, 1)
+    assert.match(filtered, /示例 Bot 主聊天/)
   })
 })
