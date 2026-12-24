@@ -1203,10 +1203,31 @@
           return state.workspaces.filter((w) => normalizeHostKey(w.hostId) === hostKey)
         }
 
+        // Space-separated words must all appear (any order); NFKC folds full-width letters and digits.
+        function searchTerms(query) {
+          const norm = String(query || '').normalize('NFKC').toLowerCase()
+          return [...new Set(norm.split(/\s+/).filter(Boolean))]
+        }
+
+        function titleHasAllTerms(item, terms) {
+          const t = String(item.title || '').normalize('NFKC').toLowerCase()
+          return terms.length > 0 && terms.every((w) => t.includes(w))
+        }
+
+        /** Stable: sessions whose title holds every word come first, the rest keep their order. */
+        function rankByTitleHit(items, query) {
+          const terms = searchTerms(query)
+          if (terms.length === 0) return items
+          const top = []
+          const rest = []
+          for (const it of items) (titleHasAllTerms(it, terms) ? top : rest).push(it)
+          return top.concat(rest)
+        }
+
         function matchesFilter(item, hostFilter, query) {
           if (hostFilter !== 'all' && item.hostKey !== hostFilter) return false
-          const q = query.trim().toLowerCase()
-          if (!q) return true
+          const terms = searchTerms(query)
+          if (terms.length === 0) return true
           const hay = [
             item.title,
             item.agent,
@@ -1218,8 +1239,9 @@
           ]
             .filter(Boolean)
             .join(' ')
+            .normalize('NFKC')
             .toLowerCase()
-          return hay.includes(q)
+          return terms.every((w) => hay.includes(w))
         }
 
         function countForHost(items, hostKey) {
@@ -1848,9 +1870,12 @@
 
           const dataset = getCurrentHistoryDataset()
           const filtered = trimmed
-            ? state.remoteSearchQuery === trimmed && state.remoteSearchHost === state.selectedHost
-              ? dataset.filter((s) => state.selectedHost === 'all' || s.hostKey === state.selectedHost)
-              : dataset.filter((s) => matchesFilter(s, state.selectedHost, trimmed))
+            ? rankByTitleHit(
+                state.remoteSearchQuery === trimmed && state.remoteSearchHost === state.selectedHost
+                  ? dataset.filter((s) => state.selectedHost === 'all' || s.hostKey === state.selectedHost)
+                  : dataset.filter((s) => matchesFilter(s, state.selectedHost, trimmed)),
+                trimmed,
+              )
             : dataset.filter((s) => matchesFilter(s, state.selectedHost, ''))
 
           const filterStrip =
@@ -1902,11 +1927,14 @@
             if (!groupMap.has(key)) groupMap.set(key, [])
             groupMap.get(key).push(s)
           }
-          const groups = [...groupMap.entries()].sort((a, b) => {
-            const latestA = a[1][0]?.updatedAt || 0
-            const latestB = b[1][0]?.updatedAt || 0
-            return latestB - latestA
-          })
+          // While searching, groups keep the ranked order (the group holding the best hit first).
+          const groups = trimmed
+            ? [...groupMap.entries()]
+            : [...groupMap.entries()].sort((a, b) => {
+                const latestA = a[1][0]?.updatedAt || 0
+                const latestB = b[1][0]?.updatedAt || 0
+                return latestB - latestA
+              })
 
           const histDupKeys = findDuplicateTitleKeys(filtered)
           const autoExpand = Boolean(trimmed) || groups.length === 1

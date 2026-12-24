@@ -9,3 +9,4 @@ node_modules/
 scratch/
 # Local agent worktrees nested in the repo
 /piddock/
+/tang/

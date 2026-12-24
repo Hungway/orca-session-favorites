@@ -135,7 +135,9 @@ describe('favorites lifecycle, pinning, and storage', () => {
     })
     assert.equal(pinned[0].sessionId, 's1')
     assert.equal(pinned[0].pinned, true)
-    assert.equal(filterByHostAndQuery(pinned, 'all', '会话 A').length, 1)
+    // Words match anywhere on the card: "a" is also in the host label and workspace name.
+    assert.equal(filterByHostAndQuery(pinned, 'all', '会话 A').length, 2)
+    assert.equal(filterByHostAndQuery(pinned, 'all', '会话 B').length, 1)
 
     // Storage round-trip ignores corrupt entries and deduplicates
     const reparsed = parseStoredFavorites([...pinned, pinned[0], null, { bad: true }])

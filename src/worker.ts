@@ -5,7 +5,8 @@ import {
   loadCompleteSessionsFromHostStore,
   readFullTranscriptFromHostStore,
 } from './session-store.ts'
-import { jumpToOrcaAgentHistory, writeSystemClipboard } from './history-jump.ts'
+import { jumpToOrcaAgentHistory, runInOrcaMain, writeSystemClipboard } from './history-jump.ts'
+import { buildStarIndex, NativeStarBridge } from './native-stars.ts'
 import {
   buildCliWorktreeSelector,
   buildFavoriteId,
@@ -13,12 +14,14 @@ import {
   cleanTitle,
   collapseSearchHits,
   deduplicateSessions,
+  filterAndRankSearchResults,
   isBotSessionPath,
   isExcludedSessionSource,
   mergeCompleteAndCliSessions,
   normalizeHostKeyFromWorkspaceHostId,
   parseStoredFavorites,
   resolveDesktopWorkspaceId,
+  splitSearchTerms,
   syncFavoritesWithLiveSessions,
   toggleFavoriteInList,
   updateFavoriteInList,
@@ -72,6 +75,8 @@ function resolvePluginKeyCandidates(): string[] {
   }
   return candidates
 }
+
+let stopNativeStars: (() => void) | null = null
 
 export default function activate(orca: OrcaWorkerApi) {
   let hosts: HostInfo[] = []
@@ -182,6 +187,54 @@ export default function activate(orca: OrcaWorkerApi) {
       orca.log(`storage.set failed: ${err?.message ?? err}`)
     })
     broadcastState()
+    pushNativeStars(true)
+  }
+
+  // --- Stars on Orca's own session history cards ---
+
+  const nativeStars =
+    process.platform === 'darwin'
+      ? new NativeStarBridge({
+          install: (expression) => runInOrcaMain([expression]),
+          onToggle: toggleFromNativeCard,
+          log: (msg) => orca.log(msg),
+        })
+      : null
+  let nativeStarsReady: Promise<boolean> | null = null
+
+  function pushNativeStars(force = false) {
+    if (!nativeStars || hosts.length === 0) return
+    nativeStarsReady ??= nativeStars.start()
+    void nativeStarsReady.then((ok) => {
+      if (!ok) return
+      const payload = buildStarIndex({
+        history: historySessions,
+        live: liveSessions,
+        favorites,
+        nativeIdToParent,
+      })
+      return nativeStars.push(payload, force)
+    })
+  }
+
+  async function toggleFromNativeCard(id: string, want: boolean) {
+    const existing = favorites.find((f) => f.id === id)
+    if (want === Boolean(existing)) {
+      pushNativeStars(true)
+      return
+    }
+    if (existing) {
+      favorites = favorites.filter((f) => f.id !== id)
+    } else {
+      const record =
+        historySessions.find((s) => s.favoriteId === id) ?? liveSessions.find((s) => s.favoriteId === id)
+      if (!record) {
+        pushNativeStars(true)
+        return
+      }
+      favorites = toggleFavoriteInList(favorites, record).favorites
+    }
+    await persistFavorites()
   }
 
   async function loadStoredFavorites() {
@@ -432,6 +485,7 @@ export default function activate(orca: OrcaWorkerApi) {
         lastUpdatedAt = Date.now()
         await orca.storage.set(HOSTS_CACHE_KEY, hosts as any).catch(() => {})
         broadcastState()
+        pushNativeStars()
         orca.log(
           `[${reason}] refreshed ${hosts.length} host(s), live=${liveSessions.length}, history=${historySessions.length}, favs=${favorites.length}`,
         )
@@ -690,23 +744,45 @@ export default function activate(orca: OrcaWorkerApi) {
     }
     const targetHosts =
       hostKey === 'all' ? hosts : hosts.filter((h) => h.key === hostKey)
-    const responses = await Promise.all(
-      targetHosts.map((h) =>
-        searchSessionsOnHost(
-          h,
-          query,
-          workspaces,
-          40,
-          excludedSessionIds,
-          excludedWorkspaceIds,
-          botSessionNames,
-        ),
-      ),
+    // Some hosts read a multi-word query as "any word", others as a phrase, so each word is also
+    // searched on its own and the plugin decides: every word must appear somewhere.
+    const terms = splitSearchTerms(query).slice(0, 6)
+    const queries = terms.length > 1 ? [query, ...terms] : [query]
+    const searchHost = (h: HostInfo, q: string) =>
+      searchSessionsOnHost(
+        h,
+        q,
+        workspaces,
+        100,
+        excludedSessionIds,
+        excludedWorkspaceIds,
+        botSessionNames,
+      )
+    const perHost = await Promise.all(
+      targetHosts.map((h) => Promise.all(queries.map((q) => searchHost(h, q)))),
     )
-    const merged = collapseSearchHits(
-      responses.flatMap((r) => r.sessions),
-      nativeIdToParent,
-    ).filter(
+    const bodyHitsByTerm = new Map<string, Set<string>>()
+    const rawHits: SessionRecord[] = []
+    let firstErr: string | null = null
+    for (const responses of perHost) {
+      responses.forEach((r, qi) => {
+        firstErr ??= r.error ?? null
+        rawHits.push(...r.sessions)
+        const termsHere = terms.length > 1 ? (qi === 0 ? [] : [terms[qi - 1]]) : terms
+        for (const term of termsHere) {
+          const set = bodyHitsByTerm.get(term) ?? new Set<string>()
+          for (const hit of [...r.sessions, ...collapseSearchHits(r.sessions, nativeIdToParent)]) {
+            for (const id of [hit.sessionId, hit.orcaSessionId, hit.resumableSessionId, ...(hit.chainIds ?? [])]) {
+              if (id) set.add(`${hit.hostKey}|${id}`)
+            }
+          }
+          bodyHitsByTerm.set(term, set)
+        }
+      })
+    }
+    const targetKeys = new Set(targetHosts.map((h) => h.key))
+    const fromHistory = historySessions.filter((s) => targetKeys.has(s.hostKey))
+    const candidates = [...collapseSearchHits(rawHits, nativeIdToParent), ...fromHistory].filter(
       (s) =>
         !isExcludedSessionSource({
           sessionId: s.sessionId,
@@ -718,7 +794,7 @@ export default function activate(orca: OrcaWorkerApi) {
           allowedBotSessionIds: botSessionNames,
         }),
     )
-    const firstErr = responses.find((r) => r.error)?.error ?? null
+    const merged = filterAndRankSearchResults(candidates, query, bodyHitsByTerm).slice(0, 200)
     const out: SearchSessionsResponse = {
       query,
       hostKey,
@@ -923,6 +999,9 @@ export default function activate(orca: OrcaWorkerApi) {
     return `已刷新 ${snap.hosts.length} 台服务器：活跃 ${snap.liveSessions.length} 个，收藏 ${snap.favorites.length} 个。`
   })
 
+  stopNativeStars = () => nativeStars?.stop()
+  process.once('exit', () => nativeStars?.stop())
+
   // --- Startup ---
   void (async () => {
     await loadStoredFavorites()
@@ -930,4 +1009,7 @@ export default function activate(orca: OrcaWorkerApi) {
   })()
 }
 
-export function deactivate() {}
+export function deactivate() {
+  stopNativeStars?.()
+  stopNativeStars = null
+}

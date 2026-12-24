@@ -547,6 +547,20 @@ export { withOrcaMainOnce }
 let jumpQueue: Promise<unknown> = Promise.resolve()
 
 /**
+ * Runs expressions in Orca's main process through the shared inspector queue, so jumps and
+ * native-star installs never race each other on the local inspector.
+ */
+export function runInOrcaMain<T>(expressions: string[]): Promise<T[]> {
+  const job = () => withOrcaMainOnce<T>(expressions)
+  const next = jumpQueue.then(job, job)
+  jumpQueue = next.then(
+    () => undefined,
+    () => undefined,
+  )
+  return next
+}
+
+/**
  * Jumps Orca's right sidebar to Agent Session History and searches the session title.
  * Serialized so rapid clicks never collide on the local inspector port; always fails silently
  * with `{ ok: false }` so callers degrade cleanly to copy-only.

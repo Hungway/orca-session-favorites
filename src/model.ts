@@ -1011,22 +1011,16 @@ export function filterByHostAndQuery<
     snippet?: string | null
   },
 >(items: T[], hostFilter: string, query: string): T[] {
-  const q = query.trim().toLowerCase()
+  const terms = splitSearchTerms(query)
   return items.filter((item) => {
     if (hostFilter !== 'all' && item.hostKey !== hostFilter) return false
-    if (!q) return true
-    const haystack = [
-      item.title,
-      item.agent,
-      item.workspaceName,
-      item.branch,
-      item.hostLabel,
-      item.snippet,
-    ]
-      .filter(Boolean)
-      .join(' ')
-      .toLowerCase()
-    return haystack.includes(q)
+    if (terms.length === 0) return true
+    const haystack = normalizeSearchText(
+      [item.title, item.agent, item.workspaceName, item.branch, item.hostLabel, item.snippet]
+        .filter(Boolean)
+        .join(' '),
+    )
+    return terms.every((w) => haystack.includes(w))
   })
 }
 
@@ -1132,4 +1126,68 @@ export function buildHandoffPrompt(params: {
   }
 
   return lines.join('\n')
+}
+
+// --- Multi-word search: every space-separated word must appear; title hits rank first ---
+
+/** Lowercased NFKC words, so full-width letters and digits match their ASCII forms. */
+export function splitSearchTerms(query: string | null | undefined): string[] {
+  const norm = String(query ?? '').normalize('NFKC').toLowerCase()
+  return [...new Set(norm.split(/\s+/).filter(Boolean))]
+}
+
+export function normalizeSearchText(text: string | null | undefined): string {
+  return String(text ?? '').normalize('NFKC').toLowerCase()
+}
+
+function searchHaystack(s: {
+  title?: string | null
+  snippet?: string | null
+  agent?: string | null
+  workspaceName?: string | null
+  botName?: string | null
+  branch?: string | null
+  hostLabel?: string | null
+}): string {
+  return normalizeSearchText(
+    [s.title, s.snippet, s.agent, s.workspaceName, s.botName, s.branch, s.hostLabel].filter(Boolean).join(' '),
+  )
+}
+
+export function titleHasAllTerms(title: string | null | undefined, terms: string[]): boolean {
+  const t = normalizeSearchText(title)
+  return terms.length > 0 && terms.every((w) => t.includes(w))
+}
+
+function sessionIdsOf(s: SessionRecord): string[] {
+  return [s.sessionId, s.orcaSessionId, s.resumableSessionId, ...(s.chainIds ?? [])].filter(
+    (v): v is string => typeof v === 'string' && v.length > 0,
+  )
+}
+
+/**
+ * Keeps sessions where every word is found in the title, summary or other card text, or where
+ * the full-text index matched that word in the body (`bodyHitsByTerm`: word -> `<hostKey>|<id>`).
+ * Title hits with every word come first, then newest first.
+ */
+export function filterAndRankSearchResults(
+  candidates: SessionRecord[],
+  query: string,
+  bodyHitsByTerm: Map<string, Set<string>>,
+): SessionRecord[] {
+  const terms = splitSearchTerms(query)
+  if (terms.length === 0) return candidates
+  const seen = new Set<string>()
+  const kept: Array<{ s: SessionRecord; tier: number; order: number }> = []
+  candidates.forEach((s, order) => {
+    if (seen.has(s.favoriteId)) return
+    const hay = searchHaystack(s)
+    const ids = sessionIdsOf(s).map((id) => `${s.hostKey}|${id}`)
+    const ok = terms.every((w) => hay.includes(w) || ids.some((k) => bodyHitsByTerm.get(w)?.has(k)))
+    if (!ok) return
+    seen.add(s.favoriteId)
+    kept.push({ s, tier: titleHasAllTerms(s.title, terms) ? 0 : 1, order })
+  })
+  kept.sort((a, b) => a.tier - b.tier || (b.s.updatedAt || 0) - (a.s.updatedAt || 0) || a.order - b.order)
+  return kept.map((k) => k.s)
 }

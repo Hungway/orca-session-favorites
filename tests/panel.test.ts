@@ -83,7 +83,10 @@ const fixtureFavorite = {
   turnCount: 6,
 }
 
-async function loadPanel(favorites: unknown[] = [fixtureFavorite]) {
+async function loadPanel(
+  favorites: unknown[] = [fixtureFavorite],
+  extra: { historySessions?: unknown[]; searchResults?: unknown[] } = {},
+) {
   const ids = ['serverBar', 'viewTabs', 'searchInput', 'searchClear', 'refreshBtn', 'list', 'menuHost', 'toast']
   const els = new Map(ids.map((id) => [id, new FakeEl(id)]))
   const requests: Array<{ method: string; params: unknown }> = []
@@ -93,7 +96,7 @@ async function loadPanel(favorites: unknown[] = [fixtureFavorite]) {
     activeHostKey: 'local',
     favorites,
     liveSessions: [],
-    historySessions: [],
+    historySessions: extra.historySessions ?? [],
     updatedAt: Date.now(),
   }
   const orcaPlugin = {
@@ -102,6 +105,7 @@ async function loadPanel(favorites: unknown[] = [fixtureFavorite]) {
       requests.push({ method, params: params === undefined ? undefined : JSON.parse(JSON.stringify(params)) })
       if (method === 'state.get' || method === 'state.refresh') return snapshot
       if (method === 'sessions.jumpHistory') return { ok: true }
+      if (method === 'sessions.search') return { results: extra.searchResults ?? [] }
       return {}
     },
   }
@@ -265,5 +269,58 @@ describe('panel without plugin notes or custom titles', () => {
       await input.fire('input', {})
       assert.doesNotMatch(els.get('list')!.innerHTML, /<article class="card">/)
     }
+  })
+})
+
+describe('panel multi-word search', () => {
+  const now = Date.now()
+  const hist = (id: string, agent: string, title: string, ago: number, snippet: string | null = null) => ({
+    favoriteId: 'local::' + agent + '::' + id,
+    hostKey: 'local',
+    hostLabel: '本机',
+    agent,
+    sessionId: id,
+    title,
+    snippet,
+    sourceKind: 'history',
+    state: 'history',
+    messageCount: 4,
+    turnCount: 2,
+    updatedAt: now - ago,
+  })
+  const letter = hist('letter', 'codex', 'GPT 旅行2031计划书', 86_400_000)
+  const noise = hist('noise', 'claude', '代理测速记录', 1_000, '换成 GPT 模型后速度变化')
+  const half = hist('half', 'claude', '旅行2031 的预算', 2_000)
+  const titles = (listHtml: string) =>
+    [...listHtml.matchAll(/<span class="card-title-text">([^<]*)<\/span>/g)].map((m) => m[1])
+
+  async function historyPanel(searchResults: unknown[]) {
+    const run = await loadPanel([], { historySessions: [noise, half, letter], searchResults })
+    await run.els.get('viewTabs')!.fire('click', target({ 'data-view': 'history' }))
+    return run
+  }
+
+  it('instant filter needs every word, in any order and case, with title hits first', async () => {
+    const { els } = await historyPanel([])
+    const input = els.get('searchInput')!
+    for (const q of ['GPT 旅行2031', 'gpt 旅行2031', '旅行2031 GPT', 'ＧＰＴ 旅行２０３１']) {
+      input.value = q
+      await input.fire('input', {})
+      assert.deepEqual(titles(els.get('list')!.innerHTML), ['GPT 旅行2031计划书'], q)
+    }
+    input.value = '旅行2031'
+    await input.fire('input', {})
+    assert.deepEqual(titles(els.get('list')!.innerHTML).sort(), ['GPT 旅行2031计划书', '旅行2031 的预算'].sort())
+  })
+
+  it('full-store results keep the ranked order, so the title hit leads even from an older agent group', async () => {
+    const bodyHit = hist('body', 'claude', '周报整理', 500)
+    const { els, requests } = await historyPanel([letter, bodyHit])
+    const input = els.get('searchInput')!
+    input.value = 'GPT 旅行2031'
+    await input.fire('input', {})
+    await new Promise((r) => setTimeout(r, 320))
+    assert.equal(requests.filter((r) => r.method === 'sessions.search').length, 1)
+    assert.deepEqual(titles(els.get('list')!.innerHTML), ['GPT 旅行2031计划书', '周报整理'])
   })
 })
