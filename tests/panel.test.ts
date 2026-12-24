@@ -234,3 +234,36 @@ describe('panel Bot tag', () => {
     assert.match(filtered, /示例 Bot 主聊天/)
   })
 })
+
+describe('panel without plugin notes or custom titles', () => {
+  const legacy = { ...fixtureFavorite, note: '旧备注内容', customTitle: '插件里的改名' }
+
+  it('never shows a note or a plugin-only title, and the title jump uses the Orca title', async () => {
+    const { els, requests } = await loadPanel([legacy])
+    const list = els.get('list')!.innerHTML
+    assert.doesNotMatch(list, /旧备注内容|备注/)
+    assert.doesNotMatch(list, /插件里的改名/)
+    assert.match(list, /<span class="card-title-text">示例会话：重构登录模块<\/span>/)
+    await els.get('list')!.fire('click', target({ 'data-copy-title': 'fav:' + legacy.id }))
+    const jump = requests.find((r) => r.method === 'sessions.jumpHistory')
+    assert.equal((jump?.params as any).title, fixtureFavorite.title)
+  })
+
+  it('more menu has no add or edit note action', async () => {
+    const { els } = await loadPanel([legacy])
+    await els.get('list')!.fire('click', target({ 'data-menu-open': 'fav:' + legacy.id }))
+    const menu = els.get('menuHost')!.innerHTML
+    assert.doesNotMatch(menu, /备注|data-menu-act="note"/)
+    assert.match(menu, /data-menu-act="pin"/)
+  })
+
+  it('search does not match note text or plugin-only titles', async () => {
+    const { els } = await loadPanel([legacy])
+    const input = els.get('searchInput')!
+    for (const q of ['旧备注', '插件里的改名']) {
+      input.value = q
+      await input.fire('input', {})
+      assert.doesNotMatch(els.get('list')!.innerHTML, /<article class="card">/)
+    }
+  })
+})

@@ -586,14 +586,13 @@ export default function activate(orca: OrcaWorkerApi) {
     }
 
     const prompt = buildHandoffPrompt({
-      title: session.customTitle || session.title,
+      title: session.title,
       agent: session.agent,
       hostLabel: session.hostLabel || host?.label || session.hostKey,
       sessionId: session.sessionId,
       workspaceName: targetWs?.name ?? session.workspaceName,
       cwd: targetWs?.path ?? session.cwd,
       branch: targetWs?.branch ?? session.branch,
-      note: session.note,
       snippet: session.snippet ?? liveMatch?.snippet ?? null,
       messages,
       extraInstruction: req.extraInstruction,
@@ -752,8 +751,6 @@ export default function activate(orca: OrcaWorkerApi) {
     const id = typeof input?.id === 'string' ? input.id : ''
     if (!id) return { ok: false, favorites } as any
     favorites = updateFavoriteInList(favorites, id, {
-      ...(input.customTitle !== undefined ? { customTitle: input.customTitle } : {}),
-      ...(input.note !== undefined ? { note: input.note } : {}),
       ...(typeof input.pinned === 'boolean' ? { pinned: input.pinned } : {}),
     })
     await persistFavorites()

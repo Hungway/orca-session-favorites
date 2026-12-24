@@ -104,7 +104,22 @@ describe('host normalization & scoping', () => {
   })
 })
 
-describe('favorites lifecycle, pinning, notes, and storage', () => {
+describe('legacy notes and custom titles', () => {
+  it('keeps stored values untouched but never searches them or lets updates change them', () => {
+    const base = toggleFavoriteInList([], makeSession({ sessionId: 'legacy-1', title: 'Orca 原标题' }), 1000).favorites
+    const stored = parseStoredFavorites([{ ...base[0], note: '旧备注内容', customTitle: '插件改名' }])
+    assert.equal(stored[0].note, '旧备注内容')
+    assert.equal(stored[0].customTitle, '插件改名')
+    assert.equal(filterByHostAndQuery(stored, 'all', '旧备注').length, 0)
+    assert.equal(filterByHostAndQuery(stored, 'all', '插件改名').length, 0)
+    const updated = updateFavoriteInList(stored, stored[0].id, { pinned: true, note: '新', customTitle: '新' } as any)
+    assert.equal(updated[0].note, '旧备注内容')
+    assert.equal(updated[0].customTitle, '插件改名')
+    assert.equal(updated[0].pinned, true)
+  })
+})
+
+describe('favorites lifecycle, pinning, and storage', () => {
   it('toggles, pins, annotates, and round-trips through storage parser', () => {
     const s1 = makeSession({ sessionId: 's1', title: '会话 A' })
     const s2 = makeSession({ sessionId: 's2', title: '会话 B' })
@@ -117,14 +132,10 @@ describe('favorites lifecycle, pinning, notes, and storage', () => {
     // Pin s1 -> moves ahead of newer s2
     const pinned = updateFavoriteInList(r2.favorites, s1.favoriteId, {
       pinned: true,
-      note: '重要排障记录',
     })
     assert.equal(pinned[0].sessionId, 's1')
     assert.equal(pinned[0].pinned, true)
-    assert.equal(pinned[0].note, '重要排障记录')
-
-    // Search by note works
-    assert.equal(filterByHostAndQuery(pinned, 'all', '排障').length, 1)
+    assert.equal(filterByHostAndQuery(pinned, 'all', '会话 A').length, 1)
 
     // Storage round-trip ignores corrupt entries and deduplicates
     const reparsed = parseStoredFavorites([...pinned, pinned[0], null, { bad: true }])
@@ -294,7 +305,6 @@ describe('title preservation, cli worktree selector & handoff prompt', () => {
       sessionId: 'sess-99',
       workspaceName: 'dashboard',
       cwd: '/home/dev/server',
-      note: '重点看网络配置',
       messages: [
         { role: 'user', text: '帮我查一下端口' },
         { role: 'assistant', text: '已确认 8080 端口正常监听。' },
@@ -303,7 +313,7 @@ describe('title preservation, cli worktree selector & handoff prompt', () => {
     })
     assert.match(prompt, /排障任务/)
     assert.match(prompt, /LinuxBox/)
-    assert.match(prompt, /重点看网络配置/)
+    assert.doesNotMatch(prompt, /收藏备注/)
     assert.match(prompt, /帮我查一下端口/)
     assert.match(prompt, /继续优化配置文件/)
   })
@@ -708,7 +718,6 @@ describe('title preservation, cli worktree selector & handoff prompt', () => {
     ).favorites
     const annotated = updateFavoriteInList(closedTerminalFav, closedTerminalFav[0].id, {
       pinned: true,
-      note: '重要备忘',
     })
 
     const synced = syncFavoritesWithLiveSessions(
@@ -720,7 +729,6 @@ describe('title preservation, cli worktree selector & handoff prompt', () => {
     assert.equal(synced[0].resumableSessionId, 'dsh-provider-42')
     assert.equal(synced[0].terminalId, null)
     assert.equal(synced[0].pinned, true)
-    assert.equal(synced[0].note, '重要备忘')
 
     // Prefix-only match or duplicate exact titles must NOT be resolved to a wrong provider ID
     const prefixOnly = makeSession({

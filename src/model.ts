@@ -429,16 +429,14 @@ export function toggleFavoriteInList(
 export function updateFavoriteInList(
   favorites: FavoriteItem[],
   id: string,
-  patch: { customTitle?: string | null; note?: string | null; pinned?: boolean },
+  // Titles always follow Orca and the plugin no longer keeps notes; stored legacy
+  // customTitle/note values ride along untouched but are never shown or edited.
+  patch: { pinned?: boolean },
 ): FavoriteItem[] {
   const next = favorites.map((item) => {
     if (item.id !== id) return item
     return {
       ...item,
-      ...(patch.customTitle !== undefined
-        ? { customTitle: patch.customTitle?.trim() || null }
-        : {}),
-      ...(patch.note !== undefined ? { note: patch.note?.trim() || null } : {}),
       ...(patch.pinned !== undefined ? { pinned: patch.pinned } : {}),
     }
   })
@@ -1010,8 +1008,6 @@ export function filterByHostAndQuery<
     agent: string
     workspaceName?: string | null
     branch?: string | null
-    note?: string | null
-    customTitle?: string | null
     snippet?: string | null
   },
 >(items: T[], hostFilter: string, query: string): T[] {
@@ -1020,9 +1016,7 @@ export function filterByHostAndQuery<
     if (hostFilter !== 'all' && item.hostKey !== hostFilter) return false
     if (!q) return true
     const haystack = [
-      item.customTitle,
       item.title,
-      item.note,
       item.agent,
       item.workspaceName,
       item.branch,
@@ -1076,7 +1070,6 @@ export function buildHandoffPrompt(params: {
   workspaceName?: string | null
   cwd?: string | null
   branch?: string | null
-  note?: string | null
   snippet?: string | null
   messages?: TranscriptMessage[]
   extraInstruction?: string | null
@@ -1096,9 +1089,6 @@ export function buildHandoffPrompt(params: {
   }
   if (params.branch) {
     lines.push(`- 分支：${params.branch}`)
-  }
-  if (params.note && params.note.trim()) {
-    lines.push(`- 收藏备注：${params.note.trim()}`)
   }
 
   const msgs = (params.messages ?? []).filter((m) => m.text.trim().length > 0)
