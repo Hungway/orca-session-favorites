@@ -344,6 +344,14 @@
         color: var(--fg-muted);
       }
 
+      /* Hide the native type=search cancel glyph; the custom .search-clear is the only clear control. */
+      .search-input::-webkit-search-cancel-button,
+      .search-input::-webkit-search-decoration {
+        -webkit-appearance: none;
+        appearance: none;
+        display: none;
+      }
+
       .search-clear {
         position: absolute;
         inset-inline-end: 4px;
@@ -358,11 +366,26 @@
         display: none;
         align-items: center;
         justify-content: center;
+        padding: 0;
         cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+        transition: background-color 140ms ease-out, color 140ms ease-out;
       }
 
       .search-clear.visible {
         display: inline-flex;
+      }
+
+      @media (hover: hover) {
+        .search-clear:hover {
+          background: var(--hover);
+          color: var(--fg);
+        }
+      }
+
+      .search-clear:focus-visible {
+        outline: 2px solid var(--focus-ring);
+        outline-offset: 1px;
       }
 
       /* List */
@@ -968,8 +991,8 @@
         autocomplete="off"
         spellcheck="false"
       />
-      <button id="searchClear" class="search-clear" type="button" aria-label="清除搜索">
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <button id="searchClear" class="search-clear" type="button" title="清除搜索" aria-label="清除搜索">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M18 6 6 18" />
           <path d="m6 6 12 12" />
         </svg>
@@ -1139,6 +1162,7 @@
         }
 
         const ICONS = {
+          play: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4.5 19.5 12 7 19.5z"/></svg>',
           handoff: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v6"/><path d="M9 10h6"/></svg>',
           chevron: '<svg class="chevron-svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
           more: '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>',
@@ -1553,7 +1577,6 @@
           const showHostTag = state.selectedHost === 'all'
           const displayTitle = item.customTitle || item.title
           const isExpanded = state.expandedKey === cardKey
-          const isHandoffOpen = state.handoffKey === cardKey
 
           const running = Boolean(live || item.running)
           const liveState = live?.state || item.state
@@ -1648,12 +1671,10 @@
             '</span>' +
             '</button>' +
             '<div class="card-actions">' +
-            '<button class="icon-btn' +
-            (isHandoffOpen ? ' active' : '') +
-            '" type="button" data-handoff-open="' +
+            '<button class="icon-btn" type="button" data-copy-title="' +
             escapeHtml(cardKey) +
-            '" title="交接给智能体" aria-label="交接给智能体">' +
-            ICONS.handoff +
+            '" title="在 Orca 会话历史中打开" aria-label="在 Orca 会话历史中打开">' +
+            ICONS.play +
             '</button>' +
             thirdBtn +
             '<button class="icon-btn" type="button" data-menu-open="' +

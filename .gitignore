@@ -7,3 +7,5 @@ node_modules/
 *.db
 .env
 scratch/
+# Local agent worktrees nested in the repo
+/piddock/

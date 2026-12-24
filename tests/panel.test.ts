@@ -1,0 +1,211 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { describe, it } from 'node:test'
+import vm from 'node:vm'
+
+const html = readFileSync(new URL('../panel/index.html', import.meta.url), 'utf8')
+
+function extractInlineScript(source: string): string {
+  const m = source.match(/<script>([\s\S]*?)<\/script>/)
+  assert.ok(m, 'panel must contain an inline script')
+  return m[1]
+}
+
+type Handler = (e: unknown) => unknown
+
+class FakeClassList {
+  set = new Set<string>()
+  add(c: string) {
+    this.set.add(c)
+  }
+  remove(c: string) {
+    this.set.delete(c)
+  }
+  contains(c: string) {
+    return this.set.has(c)
+  }
+  toggle(c: string, force?: boolean) {
+    const on = force === undefined ? !this.set.has(c) : force
+    if (on) this.set.add(c)
+    else this.set.delete(c)
+    return on
+  }
+}
+
+class FakeEl {
+  id: string
+  innerHTML = ''
+  textContent = ''
+  value = ''
+  placeholder = ''
+  classList = new FakeClassList()
+  handlers = new Map<string, Handler[]>()
+  constructor(id: string) {
+    this.id = id
+  }
+  addEventListener(type: string, fn: Handler) {
+    const list = this.handlers.get(type) ?? []
+    list.push(fn)
+    this.handlers.set(type, list)
+  }
+  async fire(type: string, event: unknown) {
+    for (const fn of this.handlers.get(type) ?? []) await fn(event)
+  }
+  focus() {}
+  querySelector() {
+    return null
+  }
+}
+
+/** A click target that answers `closest('[data-x]')` for the attributes it carries. */
+function target(attrs: Record<string, string>) {
+  const node = {
+    getAttribute: (name: string) => attrs[name] ?? null,
+    getBoundingClientRect: () => ({ left: 200, bottom: 40, top: 20, right: 226 }),
+    closest(selector: string) {
+      const m = selector.match(/^\[([a-z-]+)\]$/)
+      return m && m[1] in attrs ? node : null
+    },
+  }
+  return { target: node, preventDefault() {} }
+}
+
+const fixtureFavorite = {
+  id: 'local::codex::demo-session-001',
+  hostKey: 'local',
+  hostLabel: '本机',
+  agent: 'codex',
+  sessionId: 'demo-session-001',
+  title: '示例会话：重构登录模块',
+  workspaceName: 'demo-project',
+  favoritedAt: Date.now() - 3600_000,
+  updatedAt: Date.now() - 3600_000,
+  turnCount: 6,
+}
+
+async function loadPanel() {
+  const ids = ['serverBar', 'viewTabs', 'searchInput', 'searchClear', 'refreshBtn', 'list', 'menuHost', 'toast']
+  const els = new Map(ids.map((id) => [id, new FakeEl(id)]))
+  const requests: Array<{ method: string; params: unknown }> = []
+  const snapshot = {
+    hosts: [{ key: 'local', label: '本机', kind: 'local', online: true }],
+    workspaces: [],
+    activeHostKey: 'local',
+    favorites: [fixtureFavorite],
+    liveSessions: [],
+    historySessions: [],
+    updatedAt: Date.now(),
+  }
+  const orcaPlugin = {
+    on() {},
+    async request(method: string, params?: unknown) {
+      requests.push({ method, params: params === undefined ? undefined : JSON.parse(JSON.stringify(params)) })
+      if (method === 'state.get' || method === 'state.refresh') return snapshot
+      if (method === 'sessions.jumpHistory') return { ok: true }
+      return {}
+    },
+  }
+  const documentHandlers = new Map<string, Handler[]>()
+  const context: Record<string, unknown> = {
+    document: {
+      hidden: false,
+      getElementById: (id: string) => els.get(id) ?? null,
+      addEventListener(type: string, fn: Handler) {
+        documentHandlers.set(type, [...(documentHandlers.get(type) ?? []), fn])
+      },
+      createElement: () => ({ style: {}, select() {}, remove() {} }),
+      body: { appendChild() {} },
+      execCommand: () => true,
+    },
+    navigator: { clipboard: { writeText: async () => {} } },
+    setTimeout,
+    clearTimeout,
+    console,
+  }
+  context.window = { orca: { plugin: orcaPlugin }, innerWidth: 360, innerHeight: 800 }
+  vm.createContext(context)
+  vm.runInContext(extractInlineScript(html), context)
+  // Let init() await state.get and render.
+  await new Promise((r) => setTimeout(r, 0))
+  await new Promise((r) => setTimeout(r, 0))
+  return { els, requests }
+}
+
+function cardActionsHtml(listHtml: string): string {
+  const m = listHtml.match(/<div class="card-actions">([\s\S]*?)<\/div>/)
+  assert.ok(m, 'card must render a card-actions block')
+  return m[1]
+}
+
+describe('panel search clear control', () => {
+  it('renders exactly one clear button and hides the native search cancel glyph', () => {
+    assert.equal(html.match(/class="search-clear"/g)?.length, 1)
+    assert.match(html, /\.search-input::-webkit-search-cancel-button[\s\S]*?display:\s*none/)
+  })
+
+  it('uses a thin grey stroke glyph that darkens on hover', () => {
+    const btn = html.match(/<button id="searchClear"[\s\S]*?<\/button>/)?.[0] ?? ''
+    assert.match(btn, /stroke-width="1\.8"/)
+    assert.match(btn, /width="13" height="13"/)
+    assert.match(html, /\.search-clear\s*{[^}]*color:\s*var\(--fg-muted\)/)
+    assert.match(html, /\.search-clear:hover\s*{[^}]*color:\s*var\(--fg\)/)
+  })
+
+  it('shows the clear button only while the query is non-empty', async () => {
+    const { els } = await loadPanel()
+    const input = els.get('searchInput')!
+    const clear = els.get('searchClear')!
+    assert.equal(clear.classList.contains('visible'), false)
+    input.value = '登录'
+    await input.fire('input', {})
+    assert.equal(clear.classList.contains('visible'), true)
+    await clear.fire('click', {})
+    assert.equal(input.value, '')
+    assert.equal(clear.classList.contains('visible'), false)
+  })
+})
+
+describe('panel card actions', () => {
+  it('shows a play button that opens Orca session history instead of the handoff button', async () => {
+    const { els } = await loadPanel()
+    const actions = cardActionsHtml(els.get('list')!.innerHTML)
+    assert.match(actions, /title="在 Orca 会话历史中打开"/)
+    assert.match(actions, /aria-label="在 Orca 会话历史中打开"/)
+    assert.match(actions, /<path d="M7 4\.5 19\.5 12 7 19\.5z"\/>/)
+    assert.doesNotMatch(actions, /data-handoff-open/)
+    assert.doesNotMatch(actions, /交接给智能体/)
+  })
+
+  it('play button triggers exactly the same copy-and-jump request as the title', async () => {
+    const titleRun = await loadPanel()
+    const key = 'fav:' + fixtureFavorite.id
+    await titleRun.els.get('list')!.fire('click', target({ 'data-copy-title': key }))
+    const titleJump = titleRun.requests.filter((r) => r.method === 'sessions.jumpHistory')
+
+    const playRun = await loadPanel()
+    const actions = cardActionsHtml(playRun.els.get('list')!.innerHTML)
+    const playKey = actions.match(/data-copy-title="([^"]+)" title="在 Orca 会话历史中打开"/)?.[1]
+    assert.equal(playKey, key)
+    await playRun.els.get('list')!.fire('click', target({ 'data-copy-title': playKey! }))
+    const playJump = playRun.requests.filter((r) => r.method === 'sessions.jumpHistory')
+
+    assert.equal(titleJump.length, 1)
+    assert.deepEqual(playJump, titleJump)
+    assert.deepEqual(titleJump[0].params, {
+      title: fixtureFavorite.title,
+      hostKey: 'local',
+      hostLabel: '本机',
+      envSelector: null,
+    })
+  })
+
+  it('keeps handoff available from the more menu', async () => {
+    const { els } = await loadPanel()
+    const key = 'fav:' + fixtureFavorite.id
+    await els.get('list')!.fire('click', target({ 'data-menu-open': key }))
+    const menu = els.get('menuHost')!.innerHTML
+    assert.match(menu, /data-menu-act="handoff"[\s\S]*?交接给智能体/)
+    await els.get('menuHost')!.fire('click', target({ 'data-menu-act': 'handoff' }))
+    assert.match(els.get('list')!.innerHTML, /data-handoff-form=/)
+  })
+})
