@@ -8,6 +8,7 @@ import {
 } from './session-store.ts'
 import type {
   AgentUnlistedStatsEntry,
+  ForwardedUsageEntry,
   HostInfo,
   ModelFamilyInfo,
   ModelTokenNumbers,
@@ -23,7 +24,7 @@ import {
   type StoredCreditBucket,
 } from './workbuddy-credits.ts'
 
-export const TOKEN_PARSER_VERSION = 3
+export const TOKEN_PARSER_VERSION = 4
 
 export const STATS_SUPPORTED_AGENTS = [
   'claude',
@@ -63,6 +64,10 @@ export interface StoredHostAgentCache {
   unlistedFileCount: number
   /** WorkBuddy requests of this agent, aggregated by model, channel, time band and charge kind */
   credits?: StoredCreditBucket[]
+  /** Usage this agent ran through the local Codex CLI; counted under Codex, not in any total here */
+  forwarded?: StoredTokenNumbers | null
+  /** Visible sessions whose usage was all forwarded, so they are not "无 token 记录" */
+  forwardedOnly?: string[]
 }
 
 export interface StoredTokenCache {
@@ -99,6 +104,10 @@ export interface AgentTokenGroup {
 function sanitizeCount(raw: unknown): number {
   if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) return 0
   return Math.round(raw)
+}
+
+function sanitizeIds(raw: unknown): string[] {
+  return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string' && x.length > 0) : []
 }
 
 function sanitizeNumbers(raw: unknown): StoredTokenNumbers | null {
@@ -224,6 +233,8 @@ export function parseStoredTokenCache(raw: unknown): StoredTokenCache {
       unlisted,
       unlistedFileCount: unlisted ? sanitizeCount(e.unlistedFileCount) : 0,
       credits: sanitizeCreditBuckets(e.credits),
+      forwarded: sanitizeNumbers(e.forwarded),
+      forwardedOnly: sanitizeIds(e.forwardedOnly),
     }
   }
   return { version: 3, hostAgents }
@@ -245,6 +256,7 @@ export function buildTokenStatsSnapshot(
   const bySessionId: Record<string, SessionTokenStatsEntry> = {}
   const unlistedByHostAgent: Record<string, AgentUnlistedStatsEntry> = {}
   const modelFamilies: Record<string, ModelFamilyInfo> = {}
+  const forwardedByHostAgent: Record<string, ForwardedUsageEntry> = {}
   const creditsByScope: Record<string, StoredCreditBucket[]> = {}
 
   const scannedHosts = new Set<string>()
@@ -255,6 +267,9 @@ export function buildTokenStatsSnapshot(
     const agent = key.slice(sep + 2).toLowerCase()
     if (isStatsExcludedAgent(agent)) continue
     scannedHosts.add(hostKey)
+    if (entry.forwarded) {
+      forwardedByHostAgent[key] = { hostKey, agent, totalTokens: numbersToTokenUsage(entry.forwarded).totalTokens }
+    }
     if (entry.credits?.length) {
       ;(creditsByScope.all ??= []).push(...entry.credits)
       ;(creditsByScope[hostKey] ??= []).push(...entry.credits)
@@ -313,6 +328,11 @@ export function buildTokenStatsSnapshot(
         favoriteId: s.favoriteId,
         hasData: false,
         usage: null,
+        ...(STATS_SUPPORTED_AGENTS.some((ag) =>
+          cache.hostAgents[`${s.hostKey}::${ag}`]?.forwardedOnly?.includes(s.favoriteId),
+        )
+          ? { forwardedOnly: true }
+          : {}),
       }
     }
   }
@@ -326,6 +346,7 @@ export function buildTokenStatsSnapshot(
   return {
     bySessionId,
     unlistedByHostAgent,
+    forwardedByHostAgent,
     modelFamilies,
     workbuddyCredits,
     scanning: opts.scanning,
@@ -465,7 +486,7 @@ export function groupSessionsByAgentWithStats(
         ensureAgent(primaryAgent)
         noDataByAgent.set(primaryAgent, (noDataByAgent.get(primaryAgent) ?? 0) + 1)
       }
-    } else {
+    } else if (!entry?.forwardedOnly) {
       ensureAgent(primaryAgent)
       noDataByAgent.set(primaryAgent, (noDataByAgent.get(primaryAgent) ?? 0) + 1)
     }
@@ -1104,11 +1125,11 @@ def parse_dsh_file(fp, rp):
         merge_max(items, key, (nci, cw, cr, out, model, aux))
     return header_ms, items
 
-# DSH records turns run through the local Codex CLI as model "default". Codex logs the same turn
-# itself, so the model is taken from the Codex transcript whose cumulative usage grew by exactly
-# this turn's tokens at the same moment. Anything but one unambiguous model stays "default".
-def resolve_codex_cli_models(targets, codex_roots):
-    found = {}
+# DSH records turns run through the local Codex CLI as model "default", and Codex logs the same turn
+# itself. A turn is matched when a Codex transcript's cumulative usage grew by exactly its tokens at
+# the same moment; it is then counted under Codex only. Unmatched turns stay with DSH as "default".
+def match_codex_cli_turns(targets, codex_roots):
+    found = set()
     if not targets:
         return found
     day = 86400000
@@ -1124,24 +1145,21 @@ def resolve_codex_cli_models(targets, codex_roots):
             m = re.search(r"(\d{4}-\d{2}-\d{2})T", os.path.basename(fp))
             if m and not (lo <= parse_iso_ms(m.group(1) + "T00:00:00Z") <= hi):
                 continue
-            points = [(0, (0, 0, 0), "")]
-            model = ""
+            points = [(0, (0, 0, 0))]
             try:
                 for line in iter_lines_bytes(fp):
-                    if b'"turn_context"' not in line and b'"token_count"' not in line:
+                    if b'"token_count"' not in line:
                         continue
                     obj = loads_line(line)
                     pl = obj.get("payload") if isinstance(obj, dict) else None
                     if not isinstance(pl, dict):
                         continue
-                    if obj.get("type") == "turn_context":
-                        model = as_model(pl.get("model")) or model
-                    elif pl.get("type") == "token_count" and isinstance(pl.get("info"), dict):
+                    if pl.get("type") == "token_count" and isinstance(pl.get("info"), dict):
                         tu = pl["info"].get("total_token_usage")
                         if isinstance(tu, dict):
                             cum = tuple(int(tu.get(k) or 0) for k in ("input_tokens", "cached_input_tokens", "output_tokens"))
                             if cum != points[-1][1]:
-                                points.append((parse_iso_ms(obj.get("timestamp")), cum, model))
+                                points.append((parse_iso_ms(obj.get("timestamp")), cum))
             except Exception:
                 continue
             for key, time_ms, inp, cr, out in targets:
@@ -1152,8 +1170,8 @@ def resolve_codex_cli_models(targets, codex_roots):
                     for i in range(j):
                         start = points[i][1]
                         if (end[0] - start[0], end[1] - start[1], end[2] - start[2]) == (inp + cr, cr, out):
-                            found.setdefault(key, set()).update(p[2] for p in points[i + 1:j + 1])
-    return {k: next(iter(v)) for k, v in found.items() if len(v) == 1 and "" not in v}
+                            found.add(key)
+    return found
 
 def parse_agy_file(fp, rp):
     items = {}
@@ -1406,6 +1424,8 @@ for ag in SUPPORTED_AGENTS:
             else:
                 global_vals[k] = merge_vals(global_vals[k], vals)
 
+    forwarded = [0, 0, 0, 0]
+    forwarded_owners = set()
     if ag == "dsh":
         targets = [
             (k, v[5][1], v[0] + v[1], v[2], v[3])
@@ -1414,8 +1434,11 @@ for ag in SUPPORTED_AGENTS:
         ]
         codex_roots = default_roots_for_agent("codex", orca_dirs) if MANIFEST.get("useDefaultRoots", True) else []
         codex_roots += [r for r in (custom_roots.get("codex") or []) if isinstance(r, str) and os.path.isdir(r)]
-        for k, model in resolve_codex_cli_models(targets, codex_roots).items():
-            global_vals[k] = global_vals[k][:4] + (model, None)
+        for k in match_codex_cli_turns(targets, codex_roots):
+            vals = global_vals.pop(k)
+            for i in range(4):
+                forwarded[i] += vals[i]
+            forwarded_owners.add(global_owner[k])
 
     by_session = {}
     unlisted = {"t": [0, 0, 0, 0], "m": {}}
@@ -1460,6 +1483,8 @@ for ag in SUPPORTED_AGENTS:
         "unlisted": unlisted_out,
         "unlistedFileCount": len(unlisted_rps) if unlisted_out is not None else 0,
         "credits": credits_out,
+        "forwarded": {"nci": forwarded[0], "cw": forwarded[1], "cr": forwarded[2], "out": forwarded[3]},
+        "forwardedOnly": sorted(forwarded_owners - set(by_session_out) - {"__other__"}),
     }
 
 print(
@@ -1625,6 +1650,8 @@ export async function scanHostTokenStats(
       unlisted,
       unlistedFileCount: unlisted ? sanitizeCount(raw.unlistedFileCount) : 0,
       credits: sanitizeCreditBuckets(raw.credits),
+      forwarded: sanitizeNumbers(raw.forwarded),
+      forwardedOnly: sanitizeIds(raw.forwardedOnly),
     }
     updatedAgents += 1
   }

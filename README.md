@@ -43,7 +43,7 @@
 
 - **归类依据**：逐条消息取实际应答的模型，中途换过模型的会话会拆到各自的模型下。
   - Claude 与 Antigravity 取消息自带的模型名；Codex 取该轮 `turn_context` 的模型。
-  - DSH 优先取上游响应里的模型名（`replayState.response.model`），没有时才用请求的模型名，这样智能分流等路由名会还原成实际模型。经本机 Codex CLI 转发、只记为 `default` 的轮次，用同一时刻 token 增量完全一致的 Codex 会话查出模型，对不上就保持未识别。
+  - DSH 优先取上游响应里的模型名（`replayState.response.model`），没有时才用请求的模型名，这样智能分流等路由名会还原成实际模型。经本机 Codex CLI 转发、只记为 `default` 的轮次，若同一时刻有 token 增量完全一致的 Codex 会话，只计入 Codex，在 DSH 小计里以小字注明转发量；对不上的仍留在 DSH，列为未识别。
   - CodeBuddy 取 `rawUsage.model_calls` 里实际调用的模型。
 - **归并规则**：同一家、同一档位的不同版本合并（`gpt-5.6-luna` 与 `gpt-6-luna` 都是 GPT Luna，`claude-opus-5-5` 与 `opus-5-6` 都是 Claude Opus）；不同档位分开。DeepSeek 全部算一个模型。推理强度、日期、`preview`、`free` 等后缀不算档位。没有档位名的型号标为「（标准）」。
 - **未识别**：认不出的名称单独成行，标「未识别：原始名」；记录里没有模型名的标「未识别：（记录无模型名）」。

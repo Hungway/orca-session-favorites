@@ -205,6 +205,8 @@ export interface SessionTokenStatsEntry {
   favoriteId: string
   hasData: boolean
   usage: TokenUsage | null
+  /** All of this session's usage ran through the Codex CLI and is counted under Codex */
+  forwardedOnly?: boolean
   /** Per-agent breakdown when a session spans multiple agents (e.g. Bot group rooms) */
   byAgent?: Record<string, TokenUsage>
   /** Per-model breakdown keyed by model family id; adds up exactly to `usage` */
@@ -254,10 +256,19 @@ export interface AgentUnlistedStatsEntry {
   byModel?: Record<string, ModelTokenNumbers>
 }
 
+/** DSH usage that the local Codex CLI executed; it is counted under Codex only */
+export interface ForwardedUsageEntry {
+  hostKey: string
+  agent: string
+  totalTokens: number
+}
+
 export interface TokenStatsSnapshot {
   bySessionId: Record<string, SessionTokenStatsEntry>
   /** Unlisted host-wide usage (workers, automations, archived, probes, etc.) keyed by `${hostKey}::${agent}` */
   unlistedByHostAgent: Record<string, AgentUnlistedStatsEntry>
+  /** Usage left out of an agent's totals because Codex already counts it, keyed by `${hostKey}::${agent}` */
+  forwardedByHostAgent: Record<string, ForwardedUsageEntry>
   /** Families referenced by any `byModel` */
   modelFamilies: Record<string, ModelFamilyInfo>
   /** WorkBuddy credit conversion keyed by host key, plus 'all' */

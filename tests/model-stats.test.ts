@@ -10,7 +10,7 @@ import {
   parseStoredTokenCache,
   scanHostTokenStats,
 } from '../src/token-stats.ts'
-import type { HostInfo } from '../src/types.ts'
+import type { HostInfo, SessionRecord } from '../src/types.ts'
 import {
   sanitizeCreditBuckets,
   summarizeWorkBuddyCredits,
@@ -255,7 +255,10 @@ describe('per-model scan', () => {
     }
     assert.deepEqual(byLabel('claude'), { 'Claude Opus': 420, 'Claude Sonnet': 210 })
     assert.deepEqual(byLabel('codex'), { 'GPT Luna': 1050, 'GPT Sol': 5100 })
-    assert.deepEqual(byLabel('dsh'), { 'GPT Sol': 5100, '未识别：default': 10, DeepSeek: 1010 + 55 + 330 + 1001 + 1001 + 44 })
+    // The matched Codex CLI turn (5100) is already in the Codex rows, so DSH only reports it as forwarded
+    assert.equal(snap.forwardedByHostAgent['local::dsh'].totalTokens, 5100)
+    assert.equal(snap.forwardedByHostAgent['local::codex'], undefined)
+    assert.deepEqual(byLabel('dsh'), { '未识别：default': 10, DeepSeek: 1010 + 55 + 330 + 1001 + 1001 + 44 })
     assert.deepEqual(byLabel('codebuddy'), { DeepSeek: 520, '混元 Flash': 620, 'Claude Opus': 720 })
     assert.deepEqual(byLabel('antigravity'), { 'Gemini Neon': 11, '未识别：（记录无模型名）': 22 })
     assert.deepEqual(snap.modelFamilies['claude:opus'].rawByHost.local.sort(), ['claude-opus-5-5', 'claude-opus-5-6'])
@@ -274,6 +277,64 @@ describe('per-model scan', () => {
     assert.equal(credits.freeUsage.totalTokens, 55 + 620)
     assert.equal(credits.unrecordedUsage.totalTokens, 2002)
     assert.equal(credits.unrecordedCalls, 2)
+  })
+
+  it('counts a DSH turn run through the Codex CLI once, under Codex, for listed sessions too', async () => {
+    const codex = join(dir, 'fwd-codex')
+    const dsh = join(dir, 'fwd-dsh')
+    mkdirSync(codex)
+    mkdirSync(join(dsh, 'fwd-1'), { recursive: true })
+    const usage = { input_tokens: 900, cached_input_tokens: 600, output_tokens: 100, total_tokens: 1000 }
+    const write = (file: string, rows: unknown[]) => writeFileSync(file, rows.map((r) => JSON.stringify(r)).join('\n') + '\n')
+    write(join(codex, 'rollout-2026-11-02T10-00-00-22222222-2222-2222-2222-222222222222.jsonl'), [
+      { type: 'turn_context', payload: { model: 'gpt-6-sol' } },
+      {
+        type: 'event_msg',
+        timestamp: '2026-11-02T10:00:10.000Z',
+        payload: { type: 'token_count', info: { total_token_usage: usage, last_token_usage: usage } },
+      },
+    ])
+    const turn = (id: string, provider: string, model: string, u: object) => ({
+      type: 'assistant/message',
+      time: Date.parse('2026-11-02T10:00:12.000Z'),
+      data: { message: { id, source: { provider, model } }, usage: u },
+    })
+    write(join(dsh, 'fwd-1', 'session.v4.jsonl'), [
+      { type: 'session', id: 'fwd-1', createdAt: 1_700_000_000_000 },
+      turn('f1', 'local-codex-cli', 'default', { inputTokens: 300, cacheReadTokens: 600, outputTokens: 100 }),
+      turn('f2', 'demo-relay', 'deepseek-v4-pro', { inputTokens: 40, outputTokens: 2 }),
+    ])
+    mkdirSync(join(dsh, 'fwd-2'))
+    write(join(dsh, 'fwd-2', 'session.v4.jsonl'), [
+      { type: 'session', id: 'fwd-2', createdAt: 1_700_000_001_000 },
+      turn('f3', 'local-codex-cli', 'default', { inputTokens: 300, cacheReadTokens: 600, outputTokens: 100 }),
+    ])
+    const makeDsh = (id: string) =>
+      ({ favoriteId: `local::dsh::${id}`, hostKey: 'local', sessionId: id, resumableSessionId: id, agent: 'dsh' }) as SessionRecord
+    const session = makeDsh('fwd-1')
+    const onlyForwarded = makeDsh('fwd-2')
+    const scan = (codexRoots: string[]) =>
+      scanHostTokenStats(HOST, [session, onlyForwarded], new Map(), {}, { useDefaultRoots: false, scanRoots: { codex: codexRoots, dsh: [dsh] } })
+    const totals = async (codexRoots: string[]) => {
+      const res = await scan(codexRoots)
+      assert.equal(res.ok, true, res.error)
+      const cache = parseStoredTokenCache(JSON.parse(JSON.stringify({ version: 3, hostAgents: res.hostAgents })))
+      const snap = buildTokenStatsSnapshot([session, onlyForwarded], cache, { scanning: false, updatedAt: 1 })
+      return {
+        dsh: snap.bySessionId[session.favoriteId].usage?.totalTokens,
+        second: snap.bySessionId[onlyForwarded.favoriteId].usage?.totalTokens,
+        secondForwardedOnly: snap.bySessionId[onlyForwarded.favoriteId].forwardedOnly,
+        codex: snap.unlistedByHostAgent['local::codex']?.usage.totalTokens,
+        forwarded: snap.forwardedByHostAgent['local::dsh']?.totalTokens,
+      }
+    }
+    assert.deepEqual(await totals([codex]), {
+      dsh: 42, second: undefined, secondForwardedOnly: true, codex: 1000, forwarded: 2000,
+    })
+    // Without the Codex transcript nothing else counts the turn, so it stays with DSH
+    assert.deepEqual(await totals([]), {
+      dsh: 1042, second: 1000, secondForwardedOnly: undefined, codex: undefined, forwarded: undefined,
+    })
   })
 
   it('keeps rows equal to totals when a cached entry has no or partial model data', () => {

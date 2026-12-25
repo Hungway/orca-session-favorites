@@ -92,6 +92,9 @@ async function loadPanel(
     liveSessions?: unknown[]
     tokenStats?: Record<string, unknown>
     tokenUnlisted?: Record<string, unknown>
+    forwarded?: Record<string, unknown>
+    modelFamilies?: Record<string, unknown>
+    workbuddyCredits?: Record<string, unknown>
     statsScanning?: boolean
   } = {},
 ) {
@@ -118,6 +121,7 @@ async function loadPanel(
         return {
           bySessionId: extra.tokenStats ?? {},
           unlistedByHostAgent: extra.tokenUnlisted ?? {},
+          forwardedByHostAgent: extra.forwarded ?? {},
           modelFamilies: extra.modelFamilies ?? {},
           workbuddyCredits: extra.workbuddyCredits ?? {},
           scanning: extra.statsScanning === true,
@@ -613,11 +617,16 @@ describe('panel tabs and token stats view', () => {
     }
     const { els } = await loadPanel([], {
       hosts,
-      historySessions: [sBig, sSmall, sRemote],
-      tokenStats: withModels,
+      // sNoData's usage all went through the Codex CLI, so it is not a session without records
+      historySessions: [sBig, sSmall, sRemote, sNoData],
+      tokenStats: {
+        ...withModels,
+        [sNoData.favoriteId]: { favoriteId: sNoData.favoriteId, hasData: false, usage: null, forwardedOnly: true },
+      },
       tokenUnlisted,
       modelFamilies,
       workbuddyCredits,
+      forwarded: { 'local::codex': { hostKey: 'local', agent: 'codex', totalTokens: 14_000_000 } },
     })
     await els.get('viewTabs')!.fire('click', target({ 'data-view': 'stats' }))
     await new Promise((r) => setTimeout(r, 0))
@@ -630,7 +639,11 @@ describe('panel tabs and token stats view', () => {
     assert.match(listEl.innerHTML, /共 12\.50 积分/)
     assert.match(listEl.innerHTML, /免费 0\.0300 B 不计入/)
 
+    assert.doesNotMatch(listEl.innerHTML, /个会话无 token 记录/)
+    assert.match(listEl.innerHTML, /经 Codex 转发 14\.00 M，已计入 Codex/)
+
     await listEl.fire('click', target({ 'data-stats-group': 'model' }))
+    assert.doesNotMatch(listEl.innerHTML, /经 Codex 转发/)
     const rows = () =>
       [...listEl.innerHTML.matchAll(/data-stats-model="([^"]*)"[\s\S]*?总计：([\d,]+) tokens/g)].map(
         (m) => [m[1], Number(m[2].replaceAll(',', ''))] as const,

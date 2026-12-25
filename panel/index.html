@@ -1331,6 +1331,7 @@
           statsLoaded: false,
           statsDirty: true,
           statsHostErrors: {},
+          statsForwarded: {},
           statsModelFamilies: {},
           statsCredits: {},
           statsGroupMode: 'agent',
@@ -2520,7 +2521,7 @@
               const entry = state.tokenStatsById[s.favoriteId]
               if (entry && entry.hasData && entry.usage && entry.usage.totalTokens > 0) {
                 withDataSessions.push(s)
-              } else if (entry || !state.statsScanning) {
+              } else if (entry ? !entry.forwardedOnly : !state.statsScanning) {
                 noDataSessionCount += 1
               }
             }
@@ -2709,7 +2710,7 @@
                   ensureAgent(primaryAgent)
                   noDataByAgent.set(primaryAgent, (noDataByAgent.get(primaryAgent) || 0) + 1)
                 }
-              } else if (entry || !state.statsScanning) {
+              } else if (entry ? !entry.forwardedOnly : !state.statsScanning) {
                 ensureAgent(primaryAgent)
                 noDataByAgent.set(primaryAgent, (noDataByAgent.get(primaryAgent) || 0) + 1)
               }
@@ -2761,6 +2762,23 @@
                 const isOpen = state.statsGroupExpansion.get(agentKey) ?? defaultExpanded
                 const gTips = gu ? buildUsageTooltips(gu) : null
                 const subLine = gu ? renderUsageGrid(gu) : ''
+
+                let forwardedTokens = 0
+                if (!trimmed) {
+                  for (const f of Object.values(state.statsForwarded)) {
+                    if (f.agent === agentKey && (state.selectedHost === 'all' || f.hostKey === state.selectedHost)) {
+                      forwardedTokens += f.totalTokens || 0
+                    }
+                  }
+                }
+                const forwardedLine =
+                  forwardedTokens > 0
+                    ? '<div class="stats-group-nodata num" title="' +
+                      escapeHtml(formatExactTokens(forwardedTokens) + ' tokens') +
+                      '">经 Codex 转发 ' +
+                      escapeHtml((forwardedTokens / 1e6).toFixed(2)) +
+                      ' M，已计入 Codex</div>'
+                    : ''
 
                 const noDataLine =
                   noDataCount > 0
@@ -2821,6 +2839,7 @@
                   '</span>' +
                   '</div>' +
                   subLine +
+                  forwardedLine +
                   noDataLine +
                   '</button>' +
                   cardsHtml +
@@ -3124,6 +3143,8 @@
             snap.unlistedByHostAgent && typeof snap.unlistedByHostAgent === 'object'
               ? snap.unlistedByHostAgent
               : {}
+          state.statsForwarded =
+            snap.forwardedByHostAgent && typeof snap.forwardedByHostAgent === 'object' ? snap.forwardedByHostAgent : {}
           state.statsModelFamilies = snap.modelFamilies && typeof snap.modelFamilies === 'object' ? snap.modelFamilies : {}
           state.statsCredits = snap.workbuddyCredits && typeof snap.workbuddyCredits === 'object' ? snap.workbuddyCredits : {}
           state.statsScanning = snap.scanning === true
