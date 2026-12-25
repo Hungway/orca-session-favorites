@@ -26,6 +26,7 @@ import {
   buildMainInstallExpression,
   buildStarIndex,
   NativeStarBridge,
+  STAR_UNREADABLE_MIN_MS,
   STAR_VERSION,
   type StarPayload,
 } from '../src/native-stars.ts'
@@ -55,8 +56,23 @@ describe('orca-deps.json manifest consistency (drift guard)', () => {
       seenIds.add(dep.id)
       assert.ok(manifest.features[dep.feature], `unknown feature ${dep.feature} on ${dep.id}`)
       assert.ok(VALID_KINDS.has(dep.kind), `invalid kind ${dep.kind} on ${dep.id}`)
+      if (dep.severity !== undefined) {
+        assert.ok(dep.severity === 'core' || dep.severity === 'minor', `invalid severity on ${dep.id}`)
+      }
       assert.ok(Array.isArray(dep.needles) && dep.needles.length > 0, `empty needles on ${dep.id}`)
       assert.ok(Array.isArray(dep.usedIn) && dep.usedIn.length > 0, `empty usedIn on ${dep.id}`)
+      if (dep.files.length === 0) {
+        assert.ok(
+          typeof dep.note === 'string' && dep.note.trim().length > 0,
+          `dep "${dep.id}" has empty files[] and must provide a non-empty note`,
+        )
+      }
+    }
+    for (const libId of ['star-react-fiber-key', 'jump-scope-radio-role', 'jump-scope-aria-checked']) {
+      const dep = manifest.deps.find((d) => d.id === libId)
+      assert.ok(dep, `expected dep ${libId}`)
+      assert.deepEqual(dep.files, [])
+      assert.match(dep.note ?? '', /来自依赖库，只能在安装包里查/)
     }
   })
 
@@ -215,15 +231,26 @@ const SAMPLE_MANIFEST: OrcaDepsManifest = {
       id: 'star-card-metadata-testid',
       feature: 'native-stars',
       kind: 'dom',
+      severity: 'core',
       needles: ['data-testid="ai-vault-session-metadata"'],
       appNeedles: ['"data-testid":`ai-vault-session-metadata`'],
       files: ['src/renderer/row.tsx'],
       usedIn: ['src/native-stars.ts'],
     },
     {
+      id: 'star-css-ring',
+      feature: 'native-stars',
+      kind: 'css',
+      severity: 'minor',
+      needles: ['--ring'],
+      files: ['src/renderer/main.css'],
+      usedIn: ['src/native-stars.ts'],
+    },
+    {
       id: 'db-bot-groups-table',
       feature: 'group-history',
       kind: 'db',
+      severity: 'core',
       needles: ['bot_groups'],
       files: ['src/main/bots/bot-group-store-tables.ts'],
       usedIn: ['src/session-store.ts'],
@@ -232,8 +259,18 @@ const SAMPLE_MANIFEST: OrcaDepsManifest = {
       id: 'jump-search-input-label',
       feature: 'history-jump',
       kind: 'text',
+      severity: 'core',
       needles: ['搜索会话', 'Search sessions'],
       files: ['src/renderer/header.tsx'],
+      usedIn: ['src/history-jump.ts'],
+    },
+    {
+      id: 'jump-host-all-label',
+      feature: 'history-jump',
+      kind: 'text',
+      severity: 'minor',
+      needles: ['所有主机', 'All hosts'],
+      files: ['src/renderer/host.ts'],
       usedIn: ['src/history-jump.ts'],
     },
   ],
@@ -243,7 +280,7 @@ describe('static bundle check', () => {
   it('passes when all markers are present across unpacked out/ and app.asar (including \\uXXXX)', async () => {
     const dir = createFakeOrcaBundle({
       version: '1.4.323',
-      rendererJs: 'const x = {"data-testid":`ai-vault-session-metadata`, label:"\\u641c\\u7d22\\u4f1a\\u8bdd"}',
+      rendererJs: 'const x = {"data-testid":`ai-vault-session-metadata`, label:"\\u641c\\u7d22\\u4f1a\\u8bdd", css:"--ring", all:"All hosts"}',
       asarContent: 'SELECT id, record FROM bot_groups ORDER BY rowid',
     })
     try {
@@ -251,7 +288,7 @@ describe('static bundle check', () => {
       assert.equal(res.status, 'checked')
       if (res.status === 'checked') {
         assert.equal(res.orcaVersion, '1.4.323')
-        assert.equal(res.depCount, 3)
+        assert.equal(res.depCount, 5)
         assert.deepEqual(res.missingDepIds, [])
         assert.deepEqual(res.brokenFeatures, {})
       }
@@ -263,7 +300,7 @@ describe('static bundle check', () => {
   it('reports exact missing deps and broken features without false-matching prefixed strings', async () => {
     const dir = createFakeOrcaBundle({
       version: '1.4.324',
-      rendererJs: 'const x = {"data-testid":`ai-vault-session-metadata-v2`, label:"搜索会话内容"}',
+      rendererJs: 'const x = {"data-testid":`ai-vault-session-metadata-v2`, label:"搜索会话内容", css:"--ring-x", all:"All hosts extra"}',
       asarContent: 'SELECT id FROM bot_groups_archive',
     })
     try {
@@ -274,6 +311,7 @@ describe('static bundle check', () => {
           'db-bot-groups-table',
           'jump-search-input-label',
           'star-card-metadata-testid',
+          'star-css-ring',
         ])
         assert.deepEqual(Object.keys(res.brokenFeatures).sort(), [
           'group-history',
@@ -314,7 +352,7 @@ describe('static bundle check', () => {
     const badAsar = padBad + 'bot_groups_v2' + ' '.repeat(64)
     const badDir = createFakeOrcaBundle({
       version: '1.4.325',
-      rendererJs: '{"data-testid":`ai-vault-session-metadata`,"label":"Search sessions"}',
+      rendererJs: '{"data-testid":`ai-vault-session-metadata`,"label":"Search sessions","css":"--ring","all":"All hosts"}',
       asarContent: badAsar,
     })
     // Place valid `bot_groups` split right across the 128-byte boundary
@@ -322,7 +360,7 @@ describe('static bundle check', () => {
     const goodAsar = padGood + 'bot_groups' + ' '.repeat(64)
     const goodDir = createFakeOrcaBundle({
       version: '1.4.325',
-      rendererJs: '{"data-testid":`ai-vault-session-metadata`,"label":"Search sessions"}',
+      rendererJs: '{"data-testid":`ai-vault-session-metadata`,"label":"Search sessions","css":"--ring","all":"All hosts"}',
       asarContent: goodAsar,
     })
     try {
@@ -362,7 +400,7 @@ describe('PluginHealthManager caching, reporting, dedup, and error handling', ()
   it('logs ok on healthy Orca, sends nothing, and skips re-scanning on same Orca+plugin version', async () => {
     const dir = createFakeOrcaBundle({
       version: '1.4.322',
-      rendererJs: '{"data-testid":`ai-vault-session-metadata`,"label":"Search sessions"}',
+      rendererJs: '{"data-testid":`ai-vault-session-metadata`,"label":"Search sessions","css":"--ring","all":"All hosts"}',
       asarContent: 'bot_groups',
     })
     const { storage } = makeMemoryStorage()
@@ -389,7 +427,7 @@ describe('PluginHealthManager caching, reporting, dedup, and error handling', ()
       await m1.init()
       assert.equal(staticCalls, 1)
       assert.equal(sends.length, 0)
-      assert.ok(logs.includes('health: Orca 1.4.322 ok (3 deps)'))
+      assert.ok(logs.includes('health: Orca 1.4.322 ok (5 deps)'))
       assert.equal(m1.getPanelNotice(), null)
 
       // Second startup on same Orca + plugin version reuses cached result
@@ -420,7 +458,7 @@ describe('PluginHealthManager caching, reporting, dedup, and error handling', ()
   it('reports once per (Orca version + plugin version + failure set) with sanitized env and format', async () => {
     const dir = createFakeOrcaBundle({
       version: '1.4.330',
-      rendererJs: 'const x = {"label":"Search sessions"}',
+      rendererJs: 'const x = {"label":"Search sessions","css":"--ring","all":"All hosts"}',
       asarContent: 'bot_groups',
     })
     const cfgDir = mkdtempSync(join(tmpdir(), 'orca-health-cfg-'))
@@ -627,10 +665,76 @@ describe('PluginHealthManager caching, reporting, dedup, and error handling', ()
     assert.equal(mgr.getPanelNotice(), null)
     assert.ok(logs.some((l) => l.includes('uncheckable')))
   })
+
+  it('handles minor-only missing deps by logging and reporting without disabling features or showing panel notice', async () => {
+    // Only minor deps (--ring, All hosts) are missing; all core deps are present
+    const dir = createFakeOrcaBundle({
+      version: '1.4.333',
+      rendererJs: '{"data-testid":`ai-vault-session-metadata`,"label":"Search sessions"}',
+      asarContent: 'bot_groups',
+    })
+    const cfgDir = mkdtempSync(join(tmpdir(), 'orca-minor-cfg-'))
+    const cfgPath = join(cfgDir, 'orca-plugin-health.json')
+    writeFileSync(cfgPath, JSON.stringify({ to: 'bot:demo-maintainer' }))
+    const { storage } = makeMemoryStorage()
+    const logs: string[] = []
+    const sends: ExecSendInput[] = []
+    try {
+      const mgr = new PluginHealthManager({
+        manifest: SAMPLE_MANIFEST,
+        pluginName: '会话收藏',
+        pluginVersion: '0.2.0',
+        resourcesDir: dir,
+        configPath: cfgPath,
+        storage,
+        log: (m) => logs.push(m),
+        execSend: async (input) => {
+          sends.push(input)
+          return { ok: true }
+        },
+      })
+      await mgr.init()
+      assert.equal(mgr.isNativeStarsDisabled(), false, 'minor dep missing must not disable stars')
+      assert.equal(mgr.isHistoryJumpStaticallyDisabled(), false, 'minor dep missing must not disable jump')
+      assert.equal(mgr.getPanelNotice(), null, 'minor-only change must not show panel notice')
+      assert.ok(logs.some((l) => l.includes('minor changes')))
+      assert.equal(sends.length, 1)
+      const subject = sends[0].args[sends[0].args.indexOf('--subject') + 1]
+      const body = sends[0].args[sends[0].args.indexOf('--body') + 1]
+      assert.equal(subject, '插件体检：会话收藏 在 Orca 1.4.333 上有 2 处轻微变化')
+      assert.match(body, /轻微/)
+      assert.match(body, /star-css-ring/)
+      assert.match(body, /jump-host-all-label/)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+      rmSync(cfgDir, { recursive: true, force: true })
+    }
+  })
+
+  it('counts only core-broken features in subject and panel notice when core and minor deps both break', () => {
+    const broken = {
+      'native-stars': { featureId: 'native-stars', depIds: ['star-card-metadata-testid', 'star-css-ring'], source: 'static' as const },
+      'history-jump': { featureId: 'history-jump', depIds: ['jump-host-all-label'], source: 'static' as const },
+    }
+    const { subject, body } = buildHealthReport({
+      manifest: SAMPLE_MANIFEST,
+      pluginName: '会话收藏',
+      pluginVersion: '0.2.0',
+      orcaVersion: '1.4.334',
+      brokenFeatures: broken,
+    })
+    assert.equal(subject, '插件体检：会话收藏 在 Orca 1.4.334 上有 1 项失效')
+    assert.match(body, /失效项（1）/)
+    assert.match(body, /轻微变化（1 处/)
+    assert.equal(
+      formatPanelHealthNotice(broken, SAMPLE_MANIFEST),
+      '星标暂时不可用：Orca 更新后历史卡片有变化。其他功能不受影响。',
+    )
+  })
 })
 
 describe('runtime fault isolation: jump, stars, and session store', () => {
-  it('ignores normal jump states (bot-page, offline host) and flags only consecutive DOM failures', () => {
+  it('ignores normal jump states (bot-page, offline host, host-switch-unconfirmed) and requires 3 consecutive identical reasons', () => {
     const { storage } = makeMemoryStorage()
     const mgr = new PluginHealthManager({
       manifest: loadDepsManifest(),
@@ -642,21 +746,23 @@ describe('runtime fault isolation: jump, stars, and session store', () => {
     for (let i = 0; i < 5; i++) {
       mgr.recordJumpRuntimeResult({ ok: false, reason: 'bot-page' })
       mgr.recordJumpRuntimeResult({ ok: false, reason: 'target-host-not-found' })
+      mgr.recordJumpRuntimeResult({ ok: false, reason: 'host-switch-unconfirmed' })
       mgr.recordJumpRuntimeResult({ ok: false, reason: 'no-window' })
     }
     assert.deepEqual(mgr.getBrokenFeatures(), {})
 
+    // Switching reason mid-streak resets count to 1
     mgr.recordJumpRuntimeResult({ ok: false, reason: 'search-input-not-found' })
     mgr.recordJumpRuntimeResult({ ok: false, reason: 'search-input-not-found' })
-    assert.deepEqual(mgr.getBrokenFeatures(), {}, 'two failures should not alarm yet')
+    mgr.recordJumpRuntimeResult({ ok: false, reason: 'scope-all-not-found' })
+    mgr.recordJumpRuntimeResult({ ok: false, reason: 'scope-all-not-found' })
+    mgr.recordJumpRuntimeResult({ ok: false, reason: 'vault-tab-not-found' })
+    assert.deepEqual(mgr.getBrokenFeatures(), {}, 'mixed reasons must reset the streak')
 
-    // One success resets streak
-    mgr.recordJumpRuntimeResult({ ok: true })
+    // Three consecutive failures of the SAME reason mark history-jump broken
     mgr.recordJumpRuntimeResult({ ok: false, reason: 'scope-all-not-found' })
     mgr.recordJumpRuntimeResult({ ok: false, reason: 'scope-all-not-found' })
     assert.deepEqual(mgr.getBrokenFeatures(), {})
-
-    // Third consecutive failure marks history-jump broken
     mgr.recordJumpRuntimeResult({ ok: false, reason: 'scope-all-not-found' })
     assert.ok(mgr.getBrokenFeatures()['history-jump'])
     assert.deepEqual(mgr.getBrokenFeatures()['history-jump'].depIds, [
@@ -667,6 +773,30 @@ describe('runtime fault isolation: jump, stars, and session store', () => {
 
     // Recovery clears runtime notice
     mgr.recordJumpRuntimeResult({ ok: true })
+    assert.equal(mgr.getPanelNotice(), null)
+  })
+
+  it('logs remote host schemaErrors once per host+error using host key without reporting or alarming', () => {
+    const { storage } = makeMemoryStorage()
+    const logs: string[] = []
+    let sends = 0
+    const mgr = new PluginHealthManager({
+      manifest: loadDepsManifest(),
+      storage,
+      log: (m) => logs.push(m),
+      execSend: async () => {
+        sends += 1
+        return { ok: true }
+      },
+    })
+    const err = { part: 'groups', detail: 'no such table: bot_groups' }
+    mgr.recordRemoteStoreSchemaErrors('env:remote-1', [err])
+    mgr.recordRemoteStoreSchemaErrors('env:remote-1', [err])
+    mgr.recordRemoteStoreSchemaErrors('env:remote-2', [err])
+    assert.equal(logs.filter((l) => l.includes('env:remote-1')).length, 1)
+    assert.equal(logs.filter((l) => l.includes('env:remote-2')).length, 1)
+    assert.equal(sends, 0)
+    assert.deepEqual(mgr.getBrokenFeatures(), {})
     assert.equal(mgr.getPanelNotice(), null)
   })
 
@@ -742,8 +872,8 @@ describe('runtime fault isolation: jump, stars, and session store', () => {
     }
   })
 
-  it('bumps STAR_VERSION and emits runtime health failure after 3 unrecognized scans in window', () => {
-    assert.ok(STAR_VERSION >= 2)
+  it('bumps STAR_VERSION, ignores unmatched-only cards, requires >=5s visible unreadable cards, and recovers cleanly', () => {
+    assert.ok(STAR_VERSION >= 3)
     const rec: SessionRecord = {
       favoriteId: buildFavoriteId('local', 'codex', 's-1'),
       hostKey: 'local',
@@ -767,81 +897,154 @@ describe('runtime fault isolation: jump, stars, and session store', () => {
     }
     const payload = buildStarIndex({ history: [rec], live: [], favorites: [] })
 
-    // Minimal DOM with two broken metadata cards (no React fiber)
-    const makeNode = (tag: string): any => {
-      const attrs = new Map<string, string>()
-      const n: any = {
-        tagName: tag.toUpperCase(),
-        children: [],
-        parent: null,
-        className: '',
-        classList: { contains: (c: string) => n.className.split(/\s+/).includes(c) },
-        setAttribute: (k: string, v: string) => attrs.set(k, String(v)),
-        getAttribute: (k: string) => attrs.get(k) ?? null,
-        hasAttribute: (k: string) => attrs.has(k),
-        removeAttribute: (k: string) => attrs.delete(k),
-        appendChild: (c: any) => {
-          c.parent = n
-          n.children.push(c)
-          return c
-        },
-        remove: () => {},
-        addEventListener: () => {},
-        querySelector: () => null,
+    const makeWindowWithClock = () => {
+      let now = 10_000
+      let cards: any[] = []
+      const makeNode = (tag: string): any => {
+        const attrs = new Map<string, string>()
+        const n: any = {
+          tagName: tag.toUpperCase(),
+          children: [],
+          parent: null,
+          visible: true,
+          className: '',
+          classList: { contains: (c: string) => n.className.split(/\s+/).includes(c) },
+          getBoundingClientRect: () => (n.visible ? { width: 200, height: 20 } : { width: 0, height: 0 }),
+          setAttribute: (k: string, v: string) => attrs.set(k, String(v)),
+          getAttribute: (k: string) => attrs.get(k) ?? null,
+          hasAttribute: (k: string) => attrs.has(k),
+          removeAttribute: (k: string) => attrs.delete(k),
+          appendChild: (c: any) => {
+            c.parent = n
+            n.children.push(c)
+            return c
+          },
+          remove: () => {},
+          addEventListener: () => {},
+          querySelector: () => null,
+        }
+        return n
       }
-      return n
+      const head = makeNode('head')
+      const body = makeNode('body')
+      const logs: string[] = []
+      const win: any = {}
+      const ctx = vm.createContext({
+        window: win,
+        document: {
+          documentElement: body,
+          head,
+          body,
+          createElement: makeNode,
+          createElementNS: (_ns: string, t: string) => makeNode(t),
+          querySelectorAll: (sel: string) => (sel.includes('ai-vault-session-metadata') ? cards : []),
+          getElementById: () => null,
+        },
+        console: { debug: (m: string) => logs.push(m) },
+        Date: { now: () => now },
+        setTimeout,
+        clearTimeout,
+        JSON,
+      })
+      return {
+        win,
+        logs,
+        makeNode,
+        setCards: (next: any[]) => { cards = next },
+        advance: (ms: number) => { now += ms },
+        run: (code: string) => vm.runInContext(code, ctx),
+      }
     }
-    const head = makeNode('head')
-    const body = makeNode('body')
-    const c1 = makeNode('div')
-    c1.setAttribute('data-testid', 'ai-vault-session-metadata')
-    body.appendChild(c1)
-
-    const logs: string[] = []
-    const win: any = {}
-    const ctx = vm.createContext({
-      window: win,
-      document: {
-        documentElement: body,
-        head,
-        body,
-        createElement: makeNode,
-        createElementNS: (_ns: string, t: string) => makeNode(t),
-        querySelectorAll: (sel: string) => (sel.includes('ai-vault-session-metadata') ? [c1] : []),
-        getElementById: () => null,
-      },
-      console: { debug: (m: string) => logs.push(m) },
-      setTimeout,
-      clearTimeout,
-      JSON,
-    })
 
     const MARKER = 'orca-fav-star:health-test:'
-    // Scan 1 (via apply) and Scan 2 stay silent
-    vm.runInContext(buildApplyScript(MARKER, payload), ctx)
-    win.__orcaFavStars.scan()
-    assert.equal(logs.length, 0)
-    // Scan 3 emits runtime health failure
-    win.__orcaFavStars.scan()
-    assert.equal(logs.length, 1)
-    assert.deepEqual(JSON.parse(logs[0].slice(MARKER.length)), {
-      op: 'health',
-      ok: false,
-      cards: 1,
-      extracted: 0,
-      matched: 0,
-      reason: 'card-session-unreadable',
-    })
+    const parsedLogs = (logs: string[]) => logs.map((l) => JSON.parse(l.slice(MARKER.length)))
 
-    // Once React fiber works again, scan emits recovery
-    c1['__reactFiber$ok'] = {
-      memoizedProps: {
-        session: { id: 'local:codex:s-1:/p', agent: 'codex', sessionId: 's-1', executionHostId: 'local' },
-      },
+    // Case 1: Only unindexed sessions visible (e.g. automations / Tidy-up / workers) -> never alarms, logs once
+    {
+      const w = makeWindowWithClock()
+      const c = w.makeNode('div')
+      c.setAttribute('data-testid', 'ai-vault-session-metadata')
+      c['__reactFiber$ok'] = {
+        memoizedProps: {
+          session: { id: 'local:claude:auto-only:/p', agent: 'claude', sessionId: 'auto-only', executionHostId: 'local' },
+        },
+      }
+      w.setCards([c])
+      w.run(buildApplyScript(MARKER, payload))
+      w.advance(3000)
+      w.win.__orcaFavStars.scan()
+      w.advance(4000)
+      w.win.__orcaFavStars.scan()
+      const msgs = parsedLogs(w.logs)
+      assert.equal(msgs.filter((m) => m.op === 'health').length, 0, 'unmatched readable cards must never fail health')
+      assert.equal(msgs.filter((m) => m.op === 'health-note').length, 1, 'unmatched note should be emitted only once')
     }
-    win.__orcaFavStars.scan()
-    assert.equal(logs.length, 2)
-    assert.equal(JSON.parse(logs[1].slice(MARKER.length)).ok, true)
+
+    // Case 2: Rapid repaints (3 scans within <5s) do NOT report; >=5s continuous visibility DOES report, and recovery clears notice
+    {
+      const w = makeWindowWithClock()
+      const c = w.makeNode('div')
+      c.setAttribute('data-testid', 'ai-vault-session-metadata')
+      w.setCards([c])
+
+      // 3 rapid scans within 400ms -> must NOT alarm
+      w.run(buildApplyScript(MARKER, payload))
+      w.advance(200)
+      w.win.__orcaFavStars.scan()
+      w.advance(200)
+      w.win.__orcaFavStars.scan()
+      assert.equal(w.logs.length, 0, '3 rapid scans under 5s must not alarm')
+
+      // If cards briefly hide, the 5s window resets
+      c.visible = false
+      w.advance(5000)
+      w.win.__orcaFavStars.scan()
+      c.visible = true
+      w.win.__orcaFavStars.scan() // scan 1 at new t0
+      w.advance(3000)
+      w.win.__orcaFavStars.scan() // scan 2 at t0 + 3s
+      assert.equal(w.logs.length, 0)
+
+      // Cross >= 5s with continuous visible unreadable cards -> reports once
+      w.advance(STAR_UNREADABLE_MIN_MS - 3000)
+      w.win.__orcaFavStars.scan() // scan 3 at t0 + 5s
+      assert.equal(w.logs.length, 1)
+      const failMsg = parsedLogs(w.logs)[0]
+      assert.deepEqual(failMsg, {
+        op: 'health',
+        ok: false,
+        cards: 1,
+        extracted: 0,
+        matched: 0,
+        reason: 'card-session-unreadable',
+      })
+
+      // Manager shows notice on runtime failure WITHOUT disabling star channel, then clears notice on ok
+      const { storage } = makeMemoryStorage()
+      const mgr = new PluginHealthManager({
+        manifest: loadDepsManifest(),
+        storage,
+        log: () => {},
+        execSend: async () => ({ ok: true }),
+      })
+      mgr.recordStarRuntimeHealth(failMsg)
+      assert.equal(mgr.isNativeStarsDisabled(), false, 'runtime star failure must not disable star bridge')
+      assert.match(mgr.getPanelNotice() ?? '', /星标暂时不可用/)
+
+      // React fiber becomes readable again -> window script still alive and emits ok -> panel notice disappears
+      c['__reactFiber$ok'] = {
+        memoizedProps: {
+          session: { id: 'local:codex:s-1:/p', agent: 'codex', sessionId: 's-1', executionHostId: 'local' },
+        },
+      }
+      w.win.__orcaFavStars.scan()
+      assert.equal(w.logs.length, 2)
+      const okMsg = parsedLogs(w.logs)[1]
+      assert.equal(okMsg.op, 'health')
+      assert.equal(okMsg.ok, true)
+      mgr.recordStarRuntimeHealth(okMsg)
+      assert.equal(mgr.getPanelNotice(), null)
+    }
   })
 
   it('forwards renderer health messages through main hook to NativeStarBridge.onHealth', () => {
@@ -890,14 +1093,15 @@ describe('runtime fault isolation: jump, stars, and session store', () => {
     })
   })
 
-  it('NativeStarBridge delivers socket health reports to onHealth callback', async () => {
+  it('NativeStarBridge delivers socket health reports to onHealth callback and logs health-note once', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'sfav-health-'))
     const events: unknown[] = []
+    const logs: string[] = []
     const bridge = new NativeStarBridge({
       install: async () => {},
       onToggle: async () => {},
       onHealth: (ev) => events.push(ev),
-      log: () => {},
+      log: (m) => logs.push(m),
       sockDir: dir,
       retryMs: 0,
     })
@@ -908,6 +1112,10 @@ describe('runtime fault isolation: jump, stars, and session store', () => {
       const client = createConnection(bridge.sockPath)
       await new Promise<void>((r) => client.once('connect', () => r()))
       client.write(
+        JSON.stringify({ type: 'health-note', cards: 2, extracted: 2, matched: 0, reason: 'card-session-unmatched' }) +
+          '\n',
+      )
+      client.write(
         JSON.stringify({ type: 'health', ok: false, cards: 3, extracted: 0, matched: 0, reason: 'card-session-unreadable' }) +
           '\n',
       )
@@ -915,6 +1123,7 @@ describe('runtime fault isolation: jump, stars, and session store', () => {
       assert.deepEqual(events, [
         { ok: false, cards: 3, extracted: 0, matched: 0, reason: 'card-session-unreadable' },
       ])
+      assert.ok(logs.some((l) => l.includes('card-session-unmatched')))
       client.destroy()
     } finally {
       bridge.stop()

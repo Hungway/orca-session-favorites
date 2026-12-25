@@ -430,12 +430,14 @@ export default function activate(orca: OrcaWorkerApi) {
 
         const perHostStore = perHostStoreRead.map((read, i) => {
           const host = hosts[i]
-          if (
-            host?.kind === 'local' &&
-            read.ok &&
-            ((read.schemaErrors?.length ?? 0) > 0 || read.problems.length === 0)
-          ) {
-            health.recordLocalStoreSchemaErrors(read.schemaErrors ?? [])
+          if (host && read.ok) {
+            if (host.kind === 'local') {
+              if ((read.schemaErrors?.length ?? 0) > 0 || read.problems.length === 0) {
+                health.recordLocalStoreSchemaErrors(read.schemaErrors ?? [])
+              }
+            } else if ((read.schemaErrors?.length ?? 0) > 0) {
+              health.recordRemoteStoreSchemaErrors(host.key, read.schemaErrors ?? [])
+            }
           }
           const key = host?.key ?? ''
           const { result, complete, reason: gap } = preferCompleteStore(read, lastCompleteStore.get(key))

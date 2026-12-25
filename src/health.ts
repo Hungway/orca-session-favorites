@@ -6,6 +6,7 @@ import { dirname, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export type DepKind = 'dom' | 'text' | 'react' | 'db' | 'cli' | 'main' | 'css'
+export type DepSeverity = 'core' | 'minor'
 
 export interface OrcaFeatureSpec {
   name: string
@@ -16,6 +17,7 @@ export interface OrcaDepSpec {
   id: string
   feature: string
   kind: DepKind
+  severity?: DepSeverity
   needles: string[]
   appNeedles?: string[]
   files: string[]
@@ -100,14 +102,6 @@ const READ_BATCH_SIZE = 16
 const ASAR_CHUNK_BYTES = 2 * 1024 * 1024
 const MAX_REPORTED_KEYS = 50
 
-const CORE_JUMP_DEP_IDS = new Set([
-  'jump-activity-item-attr',
-  'jump-vault-tab-id',
-  'jump-search-input-label',
-  'jump-scope-all-label',
-  'jump-scope-radio-role',
-])
-
 const FEATURE_SHORT_LABELS: Record<string, string> = {
   'window-hook': '星标与自动跳转',
   'native-stars': '星标',
@@ -136,9 +130,33 @@ export const JUMP_REASON_TO_DEP_IDS: Record<string, string[]> = {
   'no-value-setter': ['jump-search-input-label'],
   'input-value-not-applied': ['jump-search-input-label'],
   'host-switcher-not-found': ['jump-host-switcher-label'],
-  'host-switch-unconfirmed': ['jump-host-switcher-label'],
   'host-menu-not-opened': ['jump-host-menu-role'],
   'scope-all-not-found': ['jump-scope-all-label', 'jump-scope-radio-role'],
+}
+
+export function getDepSeverity(dep: OrcaDepSpec | undefined): DepSeverity {
+  return dep?.severity === 'minor' ? 'minor' : 'core'
+}
+
+export function splitDepIdsBySeverity(
+  depIds: readonly string[],
+  depById: ReadonlyMap<string, OrcaDepSpec>,
+): { coreDepIds: string[]; minorDepIds: string[] } {
+  const coreDepIds: string[] = []
+  const minorDepIds: string[] = []
+  for (const id of depIds) {
+    if (getDepSeverity(depById.get(id)) === 'minor') minorDepIds.push(id)
+    else coreDepIds.push(id)
+  }
+  return { coreDepIds, minorDepIds }
+}
+
+export function hasCoreMissingDep(
+  issue: FeatureIssue | undefined,
+  depById: ReadonlyMap<string, OrcaDepSpec>,
+): boolean {
+  if (!issue || issue.depIds.length === 0) return false
+  return issue.depIds.some((id) => getDepSeverity(depById.get(id)) === 'core')
 }
 
 export function resolvePluginRoot(): string {
@@ -737,40 +755,84 @@ export function buildHealthReport(params: {
     .filter((f) => f.depIds.length > 0)
     .sort((a, b) => a.featureId.localeCompare(b.featureId))
 
-  const subject = `插件体检：${pluginName} 在 Orca ${orcaVersion} 上有 ${issues.length} 项失效`
+  const coreIssues: Array<{ issue: FeatureIssue; coreDepIds: string[]; minorDepIds: string[] }> = []
+  const minorOnlyIssues: Array<{ issue: FeatureIssue; minorDepIds: string[] }> = []
+  for (const issue of issues) {
+    const { coreDepIds, minorDepIds } = splitDepIdsBySeverity(issue.depIds, depById)
+    if (coreDepIds.length > 0) {
+      coreIssues.push({ issue, coreDepIds, minorDepIds })
+    } else if (minorDepIds.length > 0) {
+      minorOnlyIssues.push({ issue, minorDepIds })
+    }
+  }
+
+  const totalMinorOnlyDeps = minorOnlyIssues.reduce((sum, x) => sum + x.minorDepIds.length, 0)
+  const subject =
+    coreIssues.length > 0
+      ? `插件体检：${pluginName} 在 Orca ${orcaVersion} 上有 ${coreIssues.length} 项失效`
+      : `插件体检：${pluginName} 在 Orca ${orcaVersion} 上有 ${totalMinorOnlyDeps} 处轻微变化`
 
   const lines: string[] = [
     `插件：${manifest.plugin} (v${pluginVersion})`,
     `Orca：${orcaVersion}（上次验证通过：${manifest.verifiedOrca}）`,
-    '',
-    `失效项（${issues.length}）：`,
   ]
 
-  issues.forEach((issue, idx) => {
-    const feat = manifest.features[issue.featureId]
-    const featName = feat?.name ?? issue.featureId
-    const ifBroken = feat?.ifBroken ?? '该项已暂停或退回安全路径，其余功能不受影响。'
-    const deps = issue.depIds
-      .map((id) => depById.get(id))
-      .filter((d): d is OrcaDepSpec => Boolean(d))
-    const needles = [...new Set(deps.flatMap((d) => d.needles))]
-    const orcaFiles = [...new Set(deps.flatMap((d) => d.files))]
-    const pluginFiles = [...new Set(deps.flatMap((d) => d.usedIn))]
-    const sourceLabel =
-      issue.source === 'both'
-        ? '安装包静态检查 + 运行时检查'
-        : issue.source === 'runtime'
-          ? '运行时检查'
-          : '安装包静态检查'
+  const formatSourceLabel = (source: FeatureIssue['source']) =>
+    source === 'both'
+      ? '安装包静态检查 + 运行时检查'
+      : source === 'runtime'
+        ? '运行时检查'
+        : '安装包静态检查'
 
-    lines.push(`${idx + 1}. ${featName}（${issue.featureId}）`)
-    lines.push(`   检测来源：${sourceLabel}`)
-    lines.push(`   缺失依赖：${issue.depIds.join(', ')}`)
-    if (needles.length > 0) lines.push(`   needles：${needles.join(' | ')}`)
-    if (orcaFiles.length > 0) lines.push(`   Orca 源码：${orcaFiles.join(', ')}`)
-    if (pluginFiles.length > 0) lines.push(`   插件文件：${pluginFiles.join(', ')}`)
-    lines.push(`   退路处理：${ifBroken}`)
-  })
+  if (coreIssues.length > 0) {
+    lines.push('')
+    lines.push(`失效项（${coreIssues.length}）：`)
+    coreIssues.forEach(({ issue, coreDepIds, minorDepIds }, idx) => {
+      const feat = manifest.features[issue.featureId]
+      const featName = feat?.name ?? issue.featureId
+      const ifBroken = feat?.ifBroken ?? '该项已暂停或退回安全路径，其余功能不受影响。'
+      const deps = issue.depIds
+        .map((id) => depById.get(id))
+        .filter((d): d is OrcaDepSpec => Boolean(d))
+      const needles = [...new Set(deps.flatMap((d) => d.needles))]
+      const orcaFiles = [...new Set(deps.flatMap((d) => d.files))]
+      const pluginFiles = [...new Set(deps.flatMap((d) => d.usedIn))]
+
+      lines.push(`${idx + 1}. ${featName}（${issue.featureId}）`)
+      lines.push(`   严重程度：核心`)
+      lines.push(`   检测来源：${formatSourceLabel(issue.source)}`)
+      lines.push(`   缺失依赖：${coreDepIds.join(', ')}`)
+      if (minorDepIds.length > 0) lines.push(`   轻微变化依赖：${minorDepIds.join(', ')}`)
+      if (needles.length > 0) lines.push(`   needles：${needles.join(' | ')}`)
+      if (orcaFiles.length > 0) lines.push(`   Orca 源码：${orcaFiles.join(', ')}`)
+      if (pluginFiles.length > 0) lines.push(`   插件文件：${pluginFiles.join(', ')}`)
+      lines.push(`   退路处理：${ifBroken}`)
+    })
+  }
+
+  if (minorOnlyIssues.length > 0) {
+    lines.push('')
+    lines.push(`轻微变化（${totalMinorOnlyDeps} 处，仅影响外观或小分支，未停用功能）：`)
+    minorOnlyIssues.forEach(({ issue, minorDepIds }, idx) => {
+      const feat = manifest.features[issue.featureId]
+      const featName = feat?.name ?? issue.featureId
+      const deps = minorDepIds
+        .map((id) => depById.get(id))
+        .filter((d): d is OrcaDepSpec => Boolean(d))
+      const needles = [...new Set(deps.flatMap((d) => d.needles))]
+      const orcaFiles = [...new Set(deps.flatMap((d) => d.files))]
+      const pluginFiles = [...new Set(deps.flatMap((d) => d.usedIn))]
+
+      lines.push(`${idx + 1}. ${featName}（${issue.featureId}）[轻微]`)
+      lines.push(`   严重程度：轻微`)
+      lines.push(`   检测来源：${formatSourceLabel(issue.source)}`)
+      lines.push(`   缺失依赖：${minorDepIds.join(', ')}`)
+      if (needles.length > 0) lines.push(`   needles：${needles.join(' | ')}`)
+      if (orcaFiles.length > 0) lines.push(`   Orca 源码：${orcaFiles.join(', ')}`)
+      if (pluginFiles.length > 0) lines.push(`   插件文件：${pluginFiles.join(', ')}`)
+      lines.push(`   退路处理：轻微变化，功能未停用，面板不提示。`)
+    })
+  }
 
   lines.push('')
   lines.push('plugin-health 是本机只读检查脚本，不要对它 reply')
@@ -876,8 +938,14 @@ export function mapSchemaErrorToDep(
 
 export function formatPanelHealthNotice(
   brokenFeatures: Record<string, FeatureIssue>,
+  manifest?: OrcaDepsManifest,
 ): string | null {
-  const ids = Object.keys(brokenFeatures).filter((id) => brokenFeatures[id].depIds.length > 0)
+  const depById = manifest ? new Map(manifest.deps.map((d) => [d.id, d])) : null
+  const ids = Object.keys(brokenFeatures).filter((id) => {
+    const issue = brokenFeatures[id]
+    if (!issue || issue.depIds.length === 0) return false
+    return depById ? hasCoreMissingDep(issue, depById) : true
+  })
   if (ids.length === 0) return null
   if (ids.length === 1) {
     return (
@@ -975,18 +1043,22 @@ export class PluginHealthManager {
   private readonly execSend?: ExecSendFn
   private readonly staticChecker: NonNullable<HealthManagerOptions['staticChecker']>
 
+  private readonly depById: Map<string, OrcaDepSpec>
   private stored: StoredHealthState = { version: 1, reportedKeys: {} }
   private orcaVersion: string | null = null
   private resolvedResourcesDir: string | null = null
   private staticBroken: Record<string, FeatureIssue> = {}
   private runtimeBroken: Record<string, FeatureIssue> = {}
+  private jumpLastReason: string | null = null
   private jumpFailureStreak = 0
   private attemptedReportKeys = new Set<string>()
+  private loggedRemoteSchemaErrors = new Set<string>()
   private initialized = false
 
   constructor(opts: HealthManagerOptions) {
     const meta = loadPluginMeta()
     this.manifest = opts.manifest ?? loadDepsManifest()
+    this.depById = new Map(this.manifest.deps.map((d) => [d.id, d]))
     this.pluginName = opts.pluginName ?? meta.name
     this.pluginVersion = opts.pluginVersion ?? meta.version
     this.resourcesDirOverride = opts.resourcesDir
@@ -1068,9 +1140,16 @@ export class PluginHealthManager {
       return
     }
 
-    this.log(
-      `health: Orca ${res.orcaVersion} missing ${res.missingDepIds.length} dep(s) (${res.missingDepIds.join(', ')}) in ${res.durationMs}ms`,
-    )
+    const { coreDepIds, minorDepIds } = splitDepIdsBySeverity(res.missingDepIds, this.depById)
+    if (coreDepIds.length === 0) {
+      this.log(
+        `health: Orca ${res.orcaVersion} minor changes (${minorDepIds.length} dep(s): ${minorDepIds.join(', ')}) in ${res.durationMs}ms`,
+      )
+    } else {
+      this.log(
+        `health: Orca ${res.orcaVersion} missing ${res.missingDepIds.length} dep(s) (${res.missingDepIds.join(', ')}) in ${res.durationMs}ms`,
+      )
+    }
     this.onChange?.()
     await this.maybeReportCurrentIssues()
   }
@@ -1093,19 +1172,25 @@ export class PluginHealthManager {
   }
 
   getPanelNotice(): string | null {
-    return formatPanelHealthNotice(this.getBrokenFeatures())
+    return formatPanelHealthNotice(this.getBrokenFeatures(), this.manifest)
   }
 
+  /**
+   * Native stars are only disabled when static check finds missing core markers.
+   * Runtime failures report and show the notice, but leave the channel open so recovery can arrive.
+   */
   isNativeStarsDisabled(): boolean {
-    const broken = this.getBrokenFeatures()
-    return Boolean(broken['window-hook'] || broken['native-stars'])
+    return (
+      hasCoreMissingDep(this.staticBroken['window-hook'], this.depById) ||
+      hasCoreMissingDep(this.staticBroken['native-stars'], this.depById)
+    )
   }
 
   isHistoryJumpStaticallyDisabled(): boolean {
-    if (this.staticBroken['window-hook']) return true
-    const jump = this.staticBroken['history-jump']
-    if (!jump) return false
-    return jump.depIds.some((id) => CORE_JUMP_DEP_IDS.has(id))
+    return (
+      hasCoreMissingDep(this.staticBroken['window-hook'], this.depById) ||
+      hasCoreMissingDep(this.staticBroken['history-jump'], this.depById)
+    )
   }
 
   recordStarRuntimeHealth(event: StarRuntimeHealthEvent): void {
@@ -1117,15 +1202,18 @@ export class PluginHealthManager {
       }
       return
     }
-    const depIds =
-      event.extracted === 0
-        ? ['star-react-fiber-key', 'star-session-prop-execution-host']
-        : ['star-session-prop-structured-session', 'star-runtime-host-prefix']
-    this.setRuntimeIssue('native-stars', depIds, `native-stars runtime unrecognized (${event.cards} cards)`)
+    // Only visible cards whose React session cannot be read at all count as a star failure.
+    if (event.extracted > 0) return
+    this.setRuntimeIssue(
+      'native-stars',
+      ['star-react-fiber-key'],
+      `native-stars runtime unreadable (${event.cards} cards)`,
+    )
   }
 
   recordJumpRuntimeResult(res: { ok: boolean; reason?: string }): void {
     if (res.ok) {
+      this.jumpLastReason = null
       this.jumpFailureStreak = 0
       if (this.runtimeBroken['history-jump']) {
         delete this.runtimeBroken['history-jump']
@@ -1137,15 +1225,33 @@ export class PluginHealthManager {
     const reason = res.reason ?? ''
     const mapped = JUMP_REASON_TO_DEP_IDS[reason]
     if (!mapped) {
-      // Normal states (bot-page, offline remote host, inspector hiccup, empty title) do not count as broken.
+      // Normal states (bot-page, offline remote host, host-switch-unconfirmed, inspector hiccup) do not count.
       return
     }
-    this.jumpFailureStreak += 1
+    if (reason === this.jumpLastReason) {
+      this.jumpFailureStreak += 1
+    } else {
+      this.jumpLastReason = reason
+      this.jumpFailureStreak = 1
+    }
     if (this.jumpFailureStreak < JUMP_RUNTIME_FAILURE_THRESHOLD) {
       this.log(`health: history-jump miss ${this.jumpFailureStreak}/${JUMP_RUNTIME_FAILURE_THRESHOLD} (${reason})`)
       return
     }
     this.setRuntimeIssue('history-jump', mapped, `history-jump runtime failed ${this.jumpFailureStreak}x (${reason})`)
+  }
+
+  recordRemoteStoreSchemaErrors(hostKey: string, errors: SchemaErrorEntry[]): void {
+    if (!hostKey || errors.length === 0) return
+    for (const err of errors) {
+      const part = (err.part || '').trim() || 'unknown'
+      const detail = (err.detail || '').trim()
+      if (!detail) continue
+      const key = `${hostKey}::${part}::${detail}`
+      if (this.loggedRemoteSchemaErrors.has(key)) continue
+      this.loggedRemoteSchemaErrors.add(key)
+      this.log(`health: remote host ${hostKey} schema error (${part}): ${detail}`)
+    }
   }
 
   recordLocalStoreSchemaErrors(errors: SchemaErrorEntry[]): void {

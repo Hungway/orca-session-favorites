@@ -36,6 +36,7 @@
       "id": "main-window-renderer-html",
       "feature": "window-hook",
       "kind": "main",
+      "severity": "core",
       "needles": ["renderer/index.html"],
       "appNeedles": ["out/renderer/index.html"],
       "files": [
@@ -50,6 +51,7 @@
       "id": "star-card-metadata-testid",
       "feature": "native-stars",
       "kind": "dom",
+      "severity": "core",
       "needles": ["data-testid=\"ai-vault-session-metadata\""],
       "appNeedles": [
         "\"data-testid\":`ai-vault-session-metadata`",
@@ -66,87 +68,93 @@
       "id": "star-react-fiber-key",
       "feature": "native-stars",
       "kind": "react",
+      "severity": "core",
       "needles": ["__reactFiber$"],
-      "files": [
-        "package.json",
-        "src/renderer/src/components/right-sidebar/ai-vault/session-list/ai-vault-session-row-display.tsx"
-      ],
+      "files": [],
       "usedIn": ["src/native-stars.ts"],
-      "note": "React 内部 Fiber 属性，打包在 out/renderer 中（不在 Orca 源码目录内）"
+      "note": "React 内部 Fiber 属性，来自依赖库，只能在安装包里查（对应渲染组件：src/renderer/src/components/right-sidebar/ai-vault/session-list/ai-vault-session-row-display.tsx）"
     },
     {
       "id": "star-session-prop-execution-host",
       "feature": "native-stars",
       "kind": "react",
+      "severity": "minor",
       "needles": ["executionHostId"],
       "files": [
         "src/shared/ai-vault/contracts/ai-vault-types.ts",
         "src/renderer/src/components/right-sidebar/ai-vault/session-list/AiVaultSessionRow.tsx"
       ],
       "usedIn": ["src/native-stars.ts"],
-      "note": "卡片 React props 中 session.executionHostId，用于区分本机与远程主机"
+      "note": "卡片 React props 中 session.executionHostId，缺省时按 local 处理，仅影响远程主机卡片"
     },
     {
       "id": "star-session-prop-structured-session",
       "feature": "native-stars",
       "kind": "react",
+      "severity": "minor",
       "needles": ["structuredSession"],
       "files": [
         "src/shared/ai-vault/contracts/ai-vault-types.ts",
         "src/renderer/src/components/right-sidebar/ai-vault/session-list/AiVaultSessionRow.tsx"
       ],
       "usedIn": ["src/native-stars.ts"],
-      "note": "卡片 React props 中 session.structuredSession.sessionId"
+      "note": "卡片 React props 中 session.structuredSession.sessionId，缺失时仍可回退 session.sessionId"
     },
     {
       "id": "star-runtime-host-prefix",
       "feature": "native-stars",
       "kind": "react",
+      "severity": "minor",
       "needles": ["runtime:"],
       "files": ["src/shared/execution-host/execution-host.ts"],
       "usedIn": ["src/native-stars.ts", "src/model.ts"],
-      "note": "远程配对主机的 executionHostId / workspace hostId 前缀"
+      "note": "远程配对主机的 executionHostId / workspace hostId 前缀，不影响本机卡片"
     },
     {
       "id": "star-css-muted-foreground",
       "feature": "native-stars",
       "kind": "css",
+      "severity": "minor",
       "needles": ["--muted-foreground"],
       "files": ["src/renderer/src/assets/main.css"],
       "usedIn": ["src/native-stars.ts"],
-      "note": "未收藏星标默认颜色变量"
+      "note": "未收藏星标默认颜色变量，仅影响外观"
     },
     {
       "id": "star-css-foreground",
       "feature": "native-stars",
       "kind": "css",
+      "severity": "minor",
       "needles": ["--foreground"],
       "files": ["src/renderer/src/assets/main.css"],
       "usedIn": ["src/native-stars.ts"],
-      "note": "星标悬停颜色变量"
+      "note": "星标悬停颜色变量，仅影响外观"
     },
     {
       "id": "star-css-ring",
       "feature": "native-stars",
       "kind": "css",
+      "severity": "minor",
       "needles": ["--ring"],
       "files": ["src/renderer/src/assets/main.css"],
       "usedIn": ["src/native-stars.ts"],
-      "note": "星标焦点环颜色变量"
+      "note": "星标焦点环颜色变量，仅影响外观"
     },
     {
       "id": "star-css-dark-class",
       "feature": "native-stars",
       "kind": "css",
+      "severity": "minor",
       "needles": [".dark"],
       "files": ["src/renderer/src/assets/main.css"],
       "usedIn": ["src/native-stars.ts"],
-      "note": "深色主题根类名，用于调整已收藏星标亮度"
+      "note": "深色主题根类名，仅影响深色下已收藏星标颜色"
     },
     {
       "id": "jump-activity-item-attr",
       "feature": "history-jump",
       "kind": "dom",
+      "severity": "core",
       "needles": ["data-activity-item-id"],
       "files": [
         "src/renderer/src/components/right-sidebar/activity-bar/activity-bar-buttons.tsx",
@@ -159,6 +167,7 @@
       "id": "jump-vault-tab-id",
       "feature": "history-jump",
       "kind": "dom",
+      "severity": "core",
       "needles": ["vault"],
       "appNeedles": ["id:`vault`", "id:\"vault\"", "id:'vault'"],
       "files": [
@@ -171,6 +180,7 @@
       "id": "jump-vault-tab-label",
       "feature": "history-jump",
       "kind": "text",
+      "severity": "minor",
       "needles": ["智能体会话历史", "Agent Session History"],
       "files": [
         "src/renderer/src/components/right-sidebar/ai-vault/panel/AiVaultPanelHeader.tsx",
@@ -178,35 +188,38 @@
         "src/renderer/src/i18n/locales/en.json"
       ],
       "usedIn": ["src/history-jump.ts"],
-      "note": "智能体会话历史标签回退 aria-label 文案"
+      "note": "智能体会话历史标签回退 aria-label 文案，主路径按 data-activity-item-id=\"vault\" 定位"
     },
     {
       "id": "jump-activity-overflow-trigger",
       "feature": "history-jump",
       "kind": "dom",
+      "severity": "minor",
       "needles": ["data-activity-overflow-trigger"],
       "files": [
         "src/renderer/src/components/right-sidebar/activity-bar/activity-bar-buttons.tsx"
       ],
       "usedIn": ["src/history-jump.ts"],
-      "note": "侧边栏标签收起时的更多按钮"
+      "note": "侧边栏标签收起时的更多按钮，仅窄侧边栏分支需要"
     },
     {
       "id": "jump-activity-aria-current",
       "feature": "history-jump",
       "kind": "dom",
+      "severity": "minor",
       "needles": ["aria-current"],
       "files": [
         "src/renderer/src/components/right-sidebar/activity-bar/activity-bar-buttons.tsx",
         "src/renderer/src/components/right-sidebar/activity-bar/top-activity-overflow-menu-content.tsx"
       ],
       "usedIn": ["src/history-jump.ts"],
-      "note": "判断当前激活的侧边栏标签"
+      "note": "判断当前激活标签及失败回切，不影响直接点击 vault 标签"
     },
     {
       "id": "jump-bot-page-tab-id",
       "feature": "history-jump",
       "kind": "dom",
+      "severity": "minor",
       "needles": ["bot-chats", "bot-activity"],
       "appNeedles": [
         "id:`bot-chats`",
@@ -220,12 +233,13 @@
         "src/renderer/src/components/right-sidebar/activity-bar/right-sidebar-default-activity-items.ts"
       ],
       "usedIn": ["src/history-jump.ts"],
-      "note": "识别当前是否处于 Bot 页面（无原生会话历史标签），以触发跨页跳转"
+      "note": "识别 Bot 页面以触发跨页跳转，普通项目页跳转不依赖此项"
     },
     {
       "id": "jump-search-input-label",
       "feature": "history-jump",
       "kind": "text",
+      "severity": "core",
       "needles": ["搜索会话", "Search sessions"],
       "files": [
         "src/renderer/src/components/right-sidebar/ai-vault/panel/AiVaultPanelHeader.tsx",
@@ -239,6 +253,7 @@
       "id": "jump-host-switcher-label",
       "feature": "history-jump",
       "kind": "text",
+      "severity": "minor",
       "needles": ["会话历史主机", "Session History host"],
       "files": [
         "src/renderer/src/components/right-sidebar/ai-vault/panel/AiVaultPanelControls.tsx",
@@ -246,36 +261,37 @@
         "src/renderer/src/i18n/locales/en.json"
       ],
       "usedIn": ["src/history-jump.ts"],
-      "note": "原生历史面板主机切换按钮 aria-label"
+      "note": "原生历史面板主机切换按钮 aria-label，仅切换远程服务器时必需"
     },
     {
       "id": "jump-host-menu-role",
       "feature": "history-jump",
       "kind": "dom",
+      "severity": "minor",
       "needles": ["menuitemradio"],
       "files": [
-        "src/renderer/src/components/ui/dropdown-menu.tsx",
         "src/renderer/src/components/host-picker/HostListSearchField.tsx"
       ],
       "usedIn": ["src/history-jump.ts"],
-      "note": "主机下拉菜单项的 ARIA role"
+      "note": "主机下拉菜单项的 ARIA role，仅切换远程主机时使用（DropdownMenuRadioItem 由 Radix 渲染）"
     },
     {
       "id": "jump-host-menu-disabled-attr",
       "feature": "history-jump",
       "kind": "dom",
+      "severity": "minor",
       "needles": ["data-disabled"],
       "files": [
-        "src/renderer/src/components/ui/dropdown-menu.tsx",
         "src/renderer/src/components/host-picker/HostListSearchField.tsx"
       ],
       "usedIn": ["src/history-jump.ts"],
-      "note": "主机下拉菜单项禁用标记"
+      "note": "主机下拉菜单项禁用标记，另同时检查 aria-disabled"
     },
     {
       "id": "jump-host-all-label",
       "feature": "history-jump",
       "kind": "text",
+      "severity": "minor",
       "needles": ["所有主机", "All hosts"],
       "files": [
         "src/renderer/src/runtime/hosts/display/execution-host-label.ts",
@@ -283,12 +299,13 @@
         "src/renderer/src/i18n/locales/en.json"
       ],
       "usedIn": ["src/history-jump.ts"],
-      "note": "主机菜单中的“所有主机”文案，用于排除非单一主机项"
+      "note": "主机菜单中的“所有主机”文案，仅用于排除非单一主机项"
     },
     {
       "id": "jump-host-local-mac-label",
       "feature": "history-jump",
       "kind": "text",
+      "severity": "minor",
       "needles": ["本地 Mac", "Local Mac"],
       "files": [
         "src/renderer/src/runtime/hosts/display/execution-host-label.ts",
@@ -296,48 +313,46 @@
         "src/renderer/src/i18n/locales/en.json"
       ],
       "usedIn": ["src/history-jump.ts"],
-      "note": "本机主机标签文案"
+      "note": "本机主机标签文案，另有前缀正则回退"
     },
     {
       "id": "jump-scope-radio-role",
       "feature": "history-jump",
       "kind": "dom",
+      "severity": "core",
       "needles": ["role=\"radio\""],
       "appNeedles": ["role:`radio`", "role:\"radio\"", "role:'radio'"],
-      "files": [
-        "src/renderer/src/components/ui/toggle-group.tsx",
-        "src/renderer/src/components/right-sidebar/ai-vault/panel/AiVaultPanelControls.tsx"
-      ],
+      "files": [],
       "usedIn": ["src/history-jump.ts"],
-      "note": "范围切换单选按钮组的 role"
+      "note": "范围切换单选按钮组的 role，来自依赖库，只能在安装包里查（使用处：src/renderer/src/components/right-sidebar/ai-vault/panel/AiVaultPanelControls.tsx）"
     },
     {
       "id": "jump-scope-state-attr",
       "feature": "history-jump",
       "kind": "dom",
+      "severity": "minor",
       "needles": ["data-state"],
       "files": [
-        "src/renderer/src/components/right-sidebar/ai-vault/panel/AiVaultPanelControls.tsx",
         "src/renderer/src/assets/main.css"
       ],
       "usedIn": ["src/history-jump.ts"],
-      "note": "范围切换按钮选中状态属性 data-state=\"on\""
+      "note": "范围切换按钮选中状态属性 data-state=\"on\"，同时回退检查 aria-checked"
     },
     {
       "id": "jump-scope-aria-checked",
       "feature": "history-jump",
       "kind": "dom",
+      "severity": "minor",
       "needles": ["aria-checked"],
-      "files": [
-        "src/renderer/src/components/right-sidebar/ai-vault/panel/AiVaultPanelControls.tsx"
-      ],
+      "files": [],
       "usedIn": ["src/history-jump.ts"],
-      "note": "范围切换按钮选中状态 ARIA 属性"
+      "note": "范围切换按钮选中状态 ARIA 属性，来自依赖库，只能在安装包里查，同时回退检查 data-state（使用处：src/renderer/src/components/right-sidebar/ai-vault/panel/AiVaultPanelControls.tsx）"
     },
     {
       "id": "jump-scope-all-label",
       "feature": "history-jump",
       "kind": "text",
+      "severity": "core",
       "needles": ["全部", "All"],
       "files": [
         "src/renderer/src/components/right-sidebar/ai-vault/panel/AiVaultPanelControls.tsx",
@@ -351,17 +366,19 @@
       "id": "jump-session-row-class",
       "feature": "history-jump",
       "kind": "css",
+      "severity": "minor",
       "needles": ["ai-vault-session-row"],
       "files": [
         "src/renderer/src/components/right-sidebar/ai-vault/session-list/AiVaultVirtualRow.tsx"
       ],
       "usedIn": ["src/history-jump.ts"],
-      "note": "原生历史卡片行容器类名，用于从元信息行向上定位恢复按钮"
+      "note": "原生历史卡片行容器类名，仅群聊与跨页自动点恢复时使用，常规跳转不受影响"
     },
     {
       "id": "jump-session-resume-testid",
       "feature": "history-jump",
       "kind": "dom",
+      "severity": "minor",
       "needles": ["data-testid=\"ai-vault-session-resume\""],
       "appNeedles": [
         "\"data-testid\":`ai-vault-session-resume`",
@@ -372,12 +389,13 @@
         "src/renderer/src/components/right-sidebar/ai-vault/session-list/SessionRowTrailingActions.tsx"
       ],
       "usedIn": ["src/history-jump.ts"],
-      "note": "原生历史卡片的恢复按钮，跨页打开和群聊恢复依赖此按钮"
+      "note": "原生历史卡片恢复按钮，仅跨页打开和群聊恢复分支使用，找不到时会保留已打开的历史搜索"
     },
     {
       "id": "jump-original-pane-testid",
       "feature": "history-jump",
       "kind": "dom",
+      "severity": "minor",
       "needles": ["data-testid=\"ai-vault-session-jump-original-pane\""],
       "appNeedles": [
         "\"data-testid\":`ai-vault-session-jump-original-pane`",
@@ -388,12 +406,13 @@
         "src/renderer/src/components/right-sidebar/ai-vault/session-list/SessionRowTrailingActions.tsx"
       ],
       "usedIn": ["src/history-jump.ts"],
-      "note": "会话已打开时原生卡片上的“跳回原面板”按钮"
+      "note": "会话已打开时原生卡片上的“跳回原面板”按钮，仅小分支使用"
     },
     {
       "id": "db-domain-file",
       "feature": "session-store",
       "kind": "db",
+      "severity": "core",
       "needles": ["agent-session-domain.db"],
       "files": [
         "src/main/native-chat/agent-session-journal/database/journal-host-database.ts"
@@ -405,6 +424,7 @@
       "id": "db-agent-session-records-table",
       "feature": "session-store",
       "kind": "db",
+      "severity": "core",
       "needles": ["agent_session_records"],
       "files": [
         "src/main/native-chat/agent-session-journal/database/journal-domain-schema-001.ts"
@@ -416,61 +436,67 @@
       "id": "db-agent-session-adopted-native-col",
       "feature": "session-store",
       "kind": "db",
+      "severity": "core",
       "needles": ["adopted_native_id"],
       "files": [
         "src/main/native-chat/agent-session-journal/database/journal-domain-schema-001.ts"
       ],
       "usedIn": ["src/session-store.ts"],
-      "note": "agent_session_records 的虚拟列，指向最新可恢复原生 ID"
+      "note": "agent_session_records 的虚拟列，在主查询中直接 SELECT"
     },
     {
       "id": "db-agent-session-handle-chain",
       "feature": "session-store",
       "kind": "db",
+      "severity": "minor",
       "needles": ["providerHandleChain"],
       "files": [
         "src/main/native-chat/agent-session-journal/database/journal-domain-schema-001.ts"
       ],
       "usedIn": ["src/session-store.ts"],
-      "note": "record_json 中的句柄链字段，用于合并换段会话"
+      "note": "record_json 中的句柄链字段，缺失时仍可读取主记录，仅换段合并退化"
     },
     {
       "id": "db-journal-items-table",
       "feature": "session-store",
       "kind": "db",
+      "severity": "minor",
       "needles": ["journal_items"],
       "files": [
         "src/main/native-chat/agent-session-journal/database/journal-domain-schema-001.ts"
       ],
       "usedIn": ["src/session-store.ts"],
-      "note": "agent-session-domain.db 中的消息流水表"
+      "note": "消息流水表，缺失时消息计数与预览可回退 session-search.sqlite"
     },
     {
       "id": "db-journal-subagent-row-col",
       "feature": "session-store",
       "kind": "db",
+      "severity": "minor",
       "needles": ["subagent_row"],
       "files": [
         "src/main/native-chat/agent-session-journal/database/journal-domain-schema-001.ts"
       ],
       "usedIn": ["src/session-store.ts"],
-      "note": "journal_items 过滤子代理行的列"
+      "note": "journal_items 过滤子代理行的列，仅影响 journal 统计与预览分支"
     },
     {
       "id": "db-journal-sequence-index-col",
       "feature": "session-store",
       "kind": "db",
+      "severity": "minor",
       "needles": ["sequence_index"],
       "files": [
         "src/main/native-chat/agent-session-journal/database/journal-domain-schema-001.ts"
       ],
       "usedIn": ["src/session-store.ts"],
-      "note": "journal_items 预览消息排序列"
+      "note": "journal_items 预览消息排序列，仅影响预览读取分支"
     },
     {
       "id": "db-search-file",
       "feature": "session-store",
       "kind": "db",
+      "severity": "core",
       "needles": ["session-search.sqlite"],
       "files": [
         "src/main/ai-vault-search/session-search-database-path.ts"
@@ -482,6 +508,7 @@
       "id": "db-search-sessions-table",
       "feature": "session-store",
       "kind": "db",
+      "severity": "core",
       "needles": ["FROM sessions"],
       "files": [
         "src/main/ai-vault-search/storage/session-search-schema.ts",
@@ -494,52 +521,57 @@
       "id": "db-search-content-hash-col",
       "feature": "session-store",
       "kind": "db",
+      "severity": "core",
       "needles": ["content_hash_count"],
       "files": [
         "src/main/ai-vault-search/storage/session-search-schema.ts"
       ],
       "usedIn": ["src/session-store.ts"],
-      "note": "sessions 表的内容去重摘要计数列"
+      "note": "sessions 表主查询直接 SELECT 的去重计数列"
     },
     {
       "id": "db-search-messages-table",
       "feature": "session-store",
       "kind": "db",
+      "severity": "minor",
       "needles": ["FROM messages"],
       "files": [
         "src/main/ai-vault-search/storage/session-search-schema.ts",
         "src/main/ai-vault-search/query/session-search-postings.ts"
       ],
       "usedIn": ["src/session-store.ts"],
-      "note": "session-search.sqlite 中的 messages 表"
+      "note": "session-search.sqlite 中的 messages 表，缺失时主会话列表仍可读，仅摘要与轮数回退"
     },
     {
       "id": "db-search-messages-fts-table",
       "feature": "session-store",
       "kind": "db",
+      "severity": "minor",
       "needles": ["messages_fts"],
       "files": [
         "src/main/ai-vault-search/storage/session-search-schema.ts"
       ],
       "usedIn": ["src/session-store.ts"],
-      "note": "session-search.sqlite 中的全文检索虚表"
+      "note": "session-search.sqlite 中的全文检索虚表，缺失时仅摘要与预览分支退化"
     },
     {
       "id": "db-orca-journal-path-marker",
       "feature": "session-store",
       "kind": "db",
+      "severity": "minor",
       "needles": ["#orca-journal:"],
       "files": [
         "src/shared/ai-vault/session-display/orca-journal-session-path.ts",
         "src/main/ai-vault-search/storage/session-search-schema.ts"
       ],
       "usedIn": ["src/session-store.ts", "src/token-stats.ts"],
-      "note": "索引中虚拟 journal 路径标记，用于区分真实 transcript 文件"
+      "note": "索引中虚拟 journal 路径标记，用于过滤非真实 transcript 文件路径"
     },
     {
       "id": "db-profile-state-file",
       "feature": "session-store",
       "kind": "db",
+      "severity": "core",
       "needles": ["profile-state.db"],
       "files": [
         "src/main/persistence/profile-state/access/profile-state-access.ts"
@@ -551,6 +583,7 @@
       "id": "db-profile-state-documents-table",
       "feature": "session-store",
       "kind": "db",
+      "severity": "core",
       "needles": ["profile_state_documents"],
       "files": [
         "src/main/persistence/profile-state/database/profile-state-database-schema.ts"
@@ -562,74 +595,81 @@
       "id": "db-profile-bots-newer-agents",
       "feature": "session-store",
       "kind": "db",
+      "severity": "minor",
       "needles": ["botsNewerAgents"],
       "files": [
         "src/main/persistence/loading-store/bot-state/bot-persistence.ts",
         "src/shared/orca-profiles/persisted-state-types.ts"
       ],
       "usedIn": ["src/session-store.ts"],
-      "note": "profile_state_documents 中新智能体 Bot 列表域键"
+      "note": "profile_state_documents 中新智能体 Bot 列表域键，仅影响部分 Bot 归类"
     },
     {
       "id": "db-profile-automation-runs-table",
       "feature": "session-store",
       "kind": "db",
+      "severity": "minor",
       "needles": ["profile_state_automation_runs"],
       "files": [
         "src/main/persistence/profile-state/automation-runs/profile-state-automation-runs-model.ts",
         "src/main/persistence/profile-state/database/profile-state-database-schema.ts"
       ],
       "usedIn": ["src/session-store.ts"],
-      "note": "profile-state.db 中的自动化运行记录表"
+      "note": "自动化运行记录表，用于排除后台运行会话，另有 CLI automations runs 兜底"
     },
     {
       "id": "db-orchestration-file",
       "feature": "session-store",
       "kind": "db",
+      "severity": "minor",
       "needles": ["orchestration.db"],
       "files": [
         "src/main/runtime/orchestration/db/orchestration-db-file.ts"
       ],
       "usedIn": ["src/session-store.ts"],
-      "note": "编排与群聊数据库文件"
+      "note": "编排数据库文件（在 session-store 中用于排除 Bot worker；群聊主表另列在 group-history）"
     },
     {
       "id": "db-dispatch-contexts-table",
       "feature": "session-store",
       "kind": "db",
+      "severity": "minor",
       "needles": ["dispatch_contexts"],
       "files": [
         "src/main/runtime/orchestration/db/schema/create-graph-tables-sql.ts"
       ],
       "usedIn": ["src/session-store.ts"],
-      "note": "orchestration.db 中记录 worker 派发的表"
+      "note": "记录 worker 派发的表，仅用于排除 Bot worker 会话"
     },
     {
       "id": "db-dispatch-assignee-session-col",
       "feature": "session-store",
       "kind": "db",
+      "severity": "minor",
       "needles": ["assignee_orca_session_id"],
       "files": [
         "src/main/runtime/orchestration/db/schema/create-graph-tables-sql.ts"
       ],
       "usedIn": ["src/session-store.ts"],
-      "note": "dispatch_contexts 中 worker 对应的 Orca 会话 ID 列"
+      "note": "dispatch_contexts 中 worker 会话 ID 列，仅用于排除 Bot worker"
     },
     {
       "id": "db-bot-look-around-file",
       "feature": "session-store",
       "kind": "db",
+      "severity": "minor",
       "needles": ["bot-look-around.json"],
       "files": [
         "src/main/bots/bot-look-around-store.ts"
       ],
       "usedIn": ["src/session-store.ts"],
-      "note": "记录 Bot Look around 与 Tidy-up 运行会话的 JSON 文件"
+      "note": "记录 Look around / Tidy-up 会话的 JSON 文件，另有提示词特征回退"
     },
     {
       "id": "db-look-around-prompt-mark",
       "feature": "session-store",
       "kind": "text",
+      "severity": "minor",
       "needles": ["Look around: find what is waiting on your owner"],
       "files": [
         "src/main/bots/bot-look-around-prompt.ts"
@@ -641,6 +681,7 @@
       "id": "db-tidy-up-prompt-mark",
       "feature": "session-store",
       "kind": "text",
+      "severity": "minor",
       "needles": ["Tidy-up: tidy your memory"],
       "files": [
         "src/main/bots/bot-memory-tidy-up.ts"
@@ -652,6 +693,7 @@
       "id": "db-bot-groups-table",
       "feature": "group-history",
       "kind": "db",
+      "severity": "core",
       "needles": ["bot_groups"],
       "files": [
         "src/main/bots/bot-group-store-tables.ts",
@@ -664,6 +706,7 @@
       "id": "group-member-session-prefix",
       "feature": "group-history",
       "kind": "db",
+      "severity": "core",
       "needles": ["bot-group-member-"],
       "files": [
         "src/shared/bots/bot-group.ts",
@@ -676,29 +719,32 @@
       "id": "group-thread-session-prefix",
       "feature": "group-history",
       "kind": "db",
+      "severity": "minor",
       "needles": ["bot-group-thread-"],
       "files": [
         "src/shared/bots/bot-group.ts",
         "src/main/bots/bot-group-membership.ts"
       ],
       "usedIn": ["src/session-store.ts", "src/model.ts"],
-      "note": "群聊标签成员会话 ID 前缀"
+      "note": "群聊标签成员会话 ID 前缀，仅影响群聊标签分支"
     },
     {
       "id": "group-former-session-ids",
       "feature": "group-history",
       "kind": "db",
+      "severity": "minor",
       "needles": ["formerSessionIds"],
       "files": [
         "src/shared/bots/bot-group-record-schema.ts"
       ],
       "usedIn": ["src/session-store.ts"],
-      "note": "群聊记录中的历史成员会话列表字段，用于关闭的群聊标签归并"
+      "note": "群聊历史成员会话列表字段，仅影响已关闭群聊标签归并"
     },
     {
       "id": "stats-orca-claude-profiles",
       "feature": "token-stats",
       "kind": "db",
+      "severity": "core",
       "needles": ["claude-profiles"],
       "files": [
         "src/main/claude-accounts/profiles/claude-profile-paths.ts"
@@ -710,6 +756,7 @@
       "id": "stats-orca-codex-accounts",
       "feature": "token-stats",
       "kind": "db",
+      "severity": "core",
       "needles": ["codex-accounts"],
       "files": [
         "src/main/ai-vault/scanners/codex/codex-session-root-dedup.ts"
@@ -721,17 +768,19 @@
       "id": "stats-orca-codex-runtime-home",
       "feature": "token-stats",
       "kind": "db",
+      "severity": "minor",
       "needles": ["codex-runtime-home"],
       "files": [
         "src/main/ai-vault/scanners/codex/codex-session-root-dedup.ts"
       ],
       "usedIn": ["src/token-stats.ts"],
-      "note": "Orca Codex 运行时主目录"
+      "note": "Orca Codex 运行时主目录，仅部分托管分支使用"
     },
     {
       "id": "stats-orca-agy-sessions",
       "feature": "token-stats",
       "kind": "db",
+      "severity": "core",
       "needles": ["agy-sessions"],
       "files": [
         "src/main/ai-vault/scanners/antigravity/session-scanner-antigravity-paths.ts"
@@ -743,6 +792,7 @@
       "id": "cli-host-list",
       "feature": "orca-cli",
       "kind": "cli",
+      "severity": "core",
       "needles": ["'host', 'list'"],
       "files": ["src/cli/specs/environment.ts"],
       "usedIn": ["src/orca-cli.ts"],
@@ -752,18 +802,20 @@
       "id": "cli-search-index-status",
       "feature": "orca-cli",
       "kind": "cli",
+      "severity": "minor",
       "needles": ["--index-status"],
       "files": [
         "src/cli/specs/search.ts",
         "src/cli/session-search/search-command-arguments.ts"
       ],
       "usedIn": ["src/orca-cli.ts"],
-      "note": "查询各主机索引会话数量"
+      "note": "查询各主机索引会话数量，缺失不影响列表与搜索"
     },
     {
       "id": "cli-search-query",
       "feature": "orca-cli",
       "kind": "cli",
+      "severity": "core",
       "needles": ["--query"],
       "files": [
         "src/cli/specs/search.ts",
@@ -776,24 +828,27 @@
       "id": "cli-environment-flag",
       "feature": "orca-cli",
       "kind": "cli",
+      "severity": "minor",
       "needles": ["--environment"],
       "files": ["src/cli/specs/account.ts", "src/cli/specs/search.ts"],
       "usedIn": ["src/orca-cli.ts"],
-      "note": "远程配对服务器选择参数"
+      "note": "远程配对服务器选择参数，不影响本机功能"
     },
     {
       "id": "cli-automations-runs",
       "feature": "orca-cli",
       "kind": "cli",
+      "severity": "minor",
       "needles": ["'automations', 'runs'"],
       "files": ["src/cli/specs/automations.ts"],
       "usedIn": ["src/orca-cli.ts"],
-      "note": "获取自动化运行会话 ID 以排除"
+      "note": "获取自动化运行会话 ID 以排除，另有 profile-state.db 兜底"
     },
     {
       "id": "cli-automations-list",
       "feature": "orca-cli",
       "kind": "cli",
+      "severity": "minor",
       "needles": ["'automations', 'list'"],
       "files": ["src/cli/specs/automations.ts"],
       "usedIn": ["src/orca-cli.ts"],
@@ -803,6 +858,7 @@
       "id": "cli-agent-list",
       "feature": "orca-cli",
       "kind": "cli",
+      "severity": "core",
       "needles": ["'agent', 'list'"],
       "files": ["src/cli/specs/agent-conversations.ts"],
       "usedIn": ["src/orca-cli.ts"],
@@ -812,24 +868,27 @@
       "id": "cli-terminal-list",
       "feature": "orca-cli",
       "kind": "cli",
+      "severity": "minor",
       "needles": ["'terminal', 'list'"],
       "files": ["src/cli/specs/core.ts"],
       "usedIn": ["src/orca-cli.ts"],
-      "note": "关联活跃终端会话 handle"
+      "note": "关联活跃终端会话 handle，仅补充终端元数据"
     },
     {
       "id": "cli-plugin-open",
       "feature": "orca-cli",
       "kind": "cli",
+      "severity": "minor",
       "needles": ["'plugin', 'open'"],
       "files": ["src/cli/specs/plugin-view.ts"],
       "usedIn": ["src/orca-cli.ts"],
-      "note": "通过命令打开本插件右侧边栏面板"
+      "note": "通过命令打开本插件右侧边栏面板，有 sidebar.right.toggle 回退"
     },
     {
       "id": "cli-plugin-open-panel",
       "feature": "orca-cli",
       "kind": "cli",
+      "severity": "minor",
       "needles": ["--panel"],
       "files": ["src/cli/specs/plugin-view.ts"],
       "usedIn": ["src/orca-cli.ts"],
@@ -839,28 +898,31 @@
       "id": "cli-agent-installed",
       "feature": "orca-cli",
       "kind": "cli",
+      "severity": "minor",
       "needles": ["'agent', 'installed'"],
       "files": ["src/cli/specs/agent-launch.ts"],
       "usedIn": ["src/orca-cli.ts"],
-      "note": "查询各主机已安装的可交接智能体"
+      "note": "查询各主机已安装的可交接智能体，面板自带默认列表回退"
     },
     {
       "id": "cli-agent-read",
       "feature": "orca-cli",
       "kind": "cli",
+      "severity": "minor",
       "needles": ["'agent', 'read'"],
       "files": ["src/cli/specs/agent-conversations.ts"],
       "usedIn": ["src/orca-cli.ts"],
-      "note": "展开预览与交接时的回退消息读取"
+      "note": "展开预览与交接时的回退消息读取，主路径直读本机库"
     },
     {
       "id": "cli-agent-launch",
       "feature": "orca-cli",
       "kind": "cli",
+      "severity": "minor",
       "needles": ["'agent', 'launch'"],
       "files": ["src/cli/specs/agent-launch.ts"],
       "usedIn": ["src/orca-cli.ts"],
-      "note": "交接会话并启动目标智能体"
+      "note": "交接会话并启动目标智能体，另有 agent.launch 宿主 API 回退"
     }
   ]
 }

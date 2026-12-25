@@ -19,9 +19,11 @@ import { randomBytes } from 'node:crypto'
 import { normalizeHostKeyFromWorkspaceHostId } from './model.ts'
 import type { FavoriteItem, SessionRecord } from './types.ts'
 
-export const STAR_VERSION = 2
+export const STAR_VERSION = 3
 export const STAR_CLASS = 'orca-fav-native-star'
 export const META_SELECTOR = '[data-testid="ai-vault-session-metadata"]'
+export const STAR_UNREADABLE_MIN_SCANS = 3
+export const STAR_UNREADABLE_MIN_MS = 5000
 
 /** What the window needs to draw stars: `keys` maps `<hostKey>|<id>` to an index into `ids`. */
 export interface StarPayload {
@@ -148,7 +150,7 @@ export function cardSessionOf(
 
 /** Runs inside Orca's window, so it must not reference anything outside itself. */
 function installStars(
-  cfg: { version: number; marker: string; cls: string; meta: string },
+  cfg: { version: number; marker: string; cls: string; meta: string; minScans: number; minMs: number },
   resolve: typeof resolveCardIndex,
   sessionOf: typeof cardSessionOf,
   hostKeyOf: (id: string) => string,
@@ -170,13 +172,14 @@ function installStars(
 
   let payload: any = null
   let confirmed = new Set<number>()
-  let knownHosts = new Set<string>()
   const pending = new Map<number, { want: boolean; timer: any }>()
   let scheduled: any = null
   let observer: any = null
   let alive = true
-  let unmatchedStreak = 0
+  let unreadableStreak = 0
+  let unreadableFirstAt = 0
   let reportedHealth: 'ok' | 'broken' | null = null
+  let loggedUnmatched = false
 
   const emit = (msg: any) => {
     try {
@@ -184,6 +187,12 @@ function installStars(
     } catch (_) {
       // ignore
     }
+  }
+  const isVisible = (el: any) => {
+    if (!el) return false
+    if (typeof el.getBoundingClientRect !== 'function') return true
+    const r = el.getBoundingClientRect()
+    return r.width > 0 && r.height > 0
   }
 
   const isFav = (i: number) => (pending.has(i) ? pending.get(i)!.want : confirmed.has(i))
@@ -283,18 +292,20 @@ function installStars(
     try {
       const metas = [...document.querySelectorAll(cfg.meta)]
       if (metas.length === 0) {
-        unmatchedStreak = 0
+        unreadableStreak = 0
+        unreadableFirstAt = 0
         return
       }
       ensureStyle()
-      let extracted = 0
+      let visibleCards = 0
+      let visibleExtracted = 0
       let matched = 0
-      let anyKnownHost = false
       for (const meta of metas as any[]) {
+        const vis = isVisible(meta)
         const s = payload ? sessionOf(meta) : null
-        if (s) {
-          extracted += 1
-          if (knownHosts.has(hostKeyOf(s.hostId))) anyKnownHost = true
+        if (vis) {
+          visibleCards += 1
+          if (s) visibleExtracted += 1
         }
         const i = s ? resolve(payload, hostKeyOf(s.hostId), [s.structuredId, s.sessionId]) : -1
         if (i < 0) {
@@ -314,27 +325,47 @@ function installStars(
         paint(btn, isFav(i))
       }
       if (payload && Array.isArray(payload.ids) && payload.ids.length > 0) {
-        if (matched > 0) {
-          unmatchedStreak = 0
+        if (visibleCards === 0) {
+          unreadableStreak = 0
+          unreadableFirstAt = 0
+        } else if (visibleExtracted > 0) {
+          unreadableStreak = 0
+          unreadableFirstAt = 0
           if (reportedHealth === 'broken') {
             reportedHealth = 'ok'
-            emit({ op: 'health', ok: true, cards: metas.length, extracted, matched })
+            emit({ op: 'health', ok: true, cards: visibleCards, extracted: visibleExtracted, matched })
           }
-        } else if (extracted === 0 || anyKnownHost) {
-          unmatchedStreak += 1
-          if (unmatchedStreak >= 3 && reportedHealth !== 'broken') {
+          if (matched > 0) {
+            loggedUnmatched = false
+          } else if (!loggedUnmatched) {
+            loggedUnmatched = true
+            emit({
+              op: 'health-note',
+              cards: visibleCards,
+              extracted: visibleExtracted,
+              matched: 0,
+              reason: 'card-session-unmatched',
+            })
+          }
+        } else {
+          const now = Date.now()
+          if (unreadableStreak === 0) unreadableFirstAt = now
+          unreadableStreak += 1
+          if (
+            unreadableStreak >= cfg.minScans &&
+            now - unreadableFirstAt >= cfg.minMs &&
+            reportedHealth !== 'broken'
+          ) {
             reportedHealth = 'broken'
             emit({
               op: 'health',
               ok: false,
-              cards: metas.length,
-              extracted,
-              matched,
-              reason: extracted === 0 ? 'card-session-unreadable' : 'card-session-unmatched',
+              cards: visibleCards,
+              extracted: 0,
+              matched: 0,
+              reason: 'card-session-unreadable',
             })
           }
-        } else {
-          unmatchedStreak = 0
         }
       }
     } catch (_) {
@@ -371,11 +402,6 @@ function installStars(
       if (!alive || !next || typeof next !== 'object' || !next.keys || !Array.isArray(next.ids)) return false
       payload = next
       confirmed = new Set(Array.isArray(next.fav) ? next.fav : [])
-      knownHosts = new Set()
-      for (const k of Object.keys(next.keys)) {
-        const sep = k.indexOf('|')
-        if (sep > 0) knownHosts.add(k.slice(0, sep))
-      }
       // Indexes may shift between pushes; a pending click is settled by the confirmed state.
       for (const [, p] of pending) clearTimeout(p.timer)
       pending.clear()
@@ -411,7 +437,14 @@ export function hostKeyInWindow(id: string): string {
 }
 
 export function buildRendererInstallScript(marker: string): string {
-  const cfg = { version: STAR_VERSION, marker, cls: STAR_CLASS, meta: META_SELECTOR }
+  const cfg = {
+    version: STAR_VERSION,
+    marker,
+    cls: STAR_CLASS,
+    meta: META_SELECTOR,
+    minScans: STAR_UNREADABLE_MIN_SCANS,
+    minMs: STAR_UNREADABLE_MIN_MS,
+  }
   // Helpers travel as source text (no eval in the page, which its CSP may forbid).
   return `(${installStars.toString()})(${JSON.stringify(cfg)}, ${resolveCardIndex.toString()}, ${cardSessionOf.toString()}, ${hostKeyInWindow.toString()})`
 }
@@ -450,9 +483,9 @@ export function buildMainInstallExpression(opts: { sockPath: string; marker: str
       if (e && e.frame && wc.mainFrame && e.frame !== wc.mainFrame) return
       const body = JSON.parse(msg.slice(S.cfg.marker.length))
       if (!body || typeof body !== 'object') return
-      if (body.op === 'health') {
+      if (body.op === 'health' || body.op === 'health-note') {
         S.conn.write(JSON.stringify({
-          type: 'health',
+          type: body.op,
           ok: body.ok === true,
           cards: typeof body.cards === 'number' ? body.cards : 0,
           extracted: typeof body.extracted === 'number' ? body.extracted : 0,
@@ -592,6 +625,12 @@ export class NativeStarBridge {
     try {
       msg = JSON.parse(line)
     } catch {
+      return
+    }
+    if (msg?.type === 'health-note') {
+      this.deps.log(
+        `native stars: ${typeof msg.cards === 'number' ? msg.cards : 0} visible card(s) readable but unmatched (${typeof msg.reason === 'string' && msg.reason ? msg.reason : 'card-session-unmatched'})`,
+      )
       return
     }
     if (msg?.type === 'health') {
