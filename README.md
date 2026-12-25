@@ -46,7 +46,7 @@
   - DSH 优先取上游响应里的模型名（`replayState.response.model`），没有时才用请求的模型名，这样智能分流等路由名会还原成实际模型。经本机 Codex CLI 转发、只记为 `default` 的轮次，若同一时刻有 token 增量完全一致的 Codex 会话，只计入 Codex，在 DSH 小计里以小字注明转发量；对不上的仍留在 DSH，单独列为「未识别：default」。
   - Antigravity 压缩上下文的记录（`CHECKPOINT`）不写模型名，归入同一会话里离它最近、有名字的模型（先看之前，再看之后）；整个会话都没有名字时，归入该主机上 Antigravity 用量最多的模型。
   - CodeBuddy 取 `rawUsage.model_calls` 里实际调用的模型。
-- **归并规则**：同一家、同一档位的不同版本合并（`gpt-5.6-luna` 与 `gpt-6-luna` 都是 GPT Luna，`claude-opus-5-5` 与 `opus-5-6` 都是 Claude Opus）；Claude、GPT、Gemini 的不同档位分开。DeepSeek、MiniMax、混元、Kimi、Qwen、GLM 各算一个模型，不分档位。推理强度、日期、`preview`、`free` 等后缀不算档位。没有档位名的 GPT 保留版本号，如 `GPT 5.5`。
+- **归并规则**：同一家、同一档位的不同版本合并（`gpt-5.6-luna` 与 `gpt-6-luna` 都是 GPT Luna，`claude-opus-5-5` 与 `opus-5-6` 都是 Claude Opus）；Claude、GPT、Gemini 的不同档位分开。DeepSeek、MiniMax、Hy、Kimi、Qwen、GLM 各算一个模型，不分档位。推理强度、日期、`preview`、`free` 等后缀不算档位。没有档位名的 GPT 保留版本号，如 `GPT 5.5`。
 - **Codex 自动审查**：`codex-auto-review` 是服务端代号，本地记录不写实际模型，一律计入 GPT Luna。
 - **单独成行**：智能体没写模型名的用量标「智能体名（未记录模型）」，认不出的名称标「未识别：原始名」。
 

@@ -65,7 +65,7 @@ describe('model family merging', () => {
       assert.deepEqual(classifyModel(raw), { id: 'deepseek', label: 'DeepSeek', recognized: true }, raw)
     }
     const merged = {
-      混元: ['hy4flash-free', 'hy4-flash-free', 'hy4flash', 'hy4-flash', 'hy3', 'hy4std'],
+      Hy: ['hy4flash-free', 'hy4-flash-free', 'hy4flash', 'hy4-flash', 'hy3', 'hy4std'],
       MiniMax: ['MiniMax-M3', 'minimax-m4', 'minimax-m3.1-flash'],
       Kimi: ['kimi-k3', 'kimi-k3.1-pro'],
       Qwen: ['qwen4-max', 'qwen3.8-max-preview'],
@@ -264,7 +264,7 @@ describe('per-model scan', () => {
     assert.equal(snap.forwardedByHostAgent['local::dsh'].totalTokens, 5100)
     assert.equal(snap.forwardedByHostAgent['local::codex'], undefined)
     assert.deepEqual(byLabel('dsh'), { '未识别：default': 10, DeepSeek: 1010 + 55 + 330 + 1001 + 1001 + 44 })
-    assert.deepEqual(byLabel('codebuddy'), { DeepSeek: 520, 混元: 620, 'Claude Opus': 720 })
+    assert.deepEqual(byLabel('codebuddy'), { DeepSeek: 520, Hy: 620, 'Claude Opus': 720 })
     assert.deepEqual(byLabel('antigravity'), { 'Gemini Neon': 33 })
     assert.deepEqual(snap.modelFamilies['claude:opus'].rawByHost.local.sort(), ['claude-opus-5-5', 'claude-opus-5-6'])
 

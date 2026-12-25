@@ -37,7 +37,7 @@ const VENDOR_RULES: VendorRule[] = [
   },
   { id: 'gpt', label: 'GPT', prefix: /^gpt[-_. ]?(?=\d)/ },
   { id: 'gemini', label: 'Gemini', prefix: /^gemini(?![a-z])/ },
-  { id: 'hunyuan', label: '混元', prefix: /^(?:hy(?=[-_. ]?\d)|hunyuan(?![a-z]))[-_. ]?(?:\d+(?:\.\d+)*)?/, single: true },
+  { id: 'hunyuan', label: 'Hy', prefix: /^(?:hy(?=[-_. ]?\d)|hunyuan(?![a-z]))[-_. ]?(?:\d+(?:\.\d+)*)?/, single: true },
   { id: 'minimax', label: 'MiniMax', prefix: /^minimax[-_. ]?m\d+(?:\.\d+)*/, single: true },
   { id: 'kimi', label: 'Kimi', prefix: /^kimi[-_. ]?k\d+(?:\.\d+)*/, single: true },
   { id: 'qwen', label: 'Qwen', prefix: /^qwen[-_. ]?(?:\d+(?:\.\d+)*)?(?![a-z])/, single: true },
