@@ -584,7 +584,7 @@ print(json.dumps({
 }, ensure_ascii=False))
 `
 
-function runPythonScript(
+export function runPythonScript(
   script: string,
   args: string[],
   sshAlias: string | null,
@@ -667,6 +667,11 @@ interface RawSearchEntry {
   snippet: string
 }
 
+export interface TranscriptFileRef {
+  agent: string
+  filePath: string
+}
+
 export interface HostStoreLoadResult {
   ok: boolean
   sessions: SessionRecord[]
@@ -676,6 +681,8 @@ export interface HostStoreLoadResult {
   nonResumableIds: Set<string>
   /** Bot main chat / side chat ids (Orca id, provider ids) -> owning Bot name */
   botSessionNames: Map<string, string>
+  /** Real transcript file paths indexed in session-search.sqlite keyed by session_id */
+  searchFilesBySid: Map<string, TranscriptFileRef[]>
 }
 
 function parseTimestampMs(raw: string | number | null | undefined): number {
@@ -716,6 +723,7 @@ export async function loadCompleteSessionsFromHostStore(
       excludedWorkspaceIds: emptyExcludedWorkspaces,
       nonResumableIds: new Set(),
       botSessionNames: new Map(),
+      searchFilesBySid: new Map(),
     }
   }
 
@@ -730,6 +738,7 @@ export async function loadCompleteSessionsFromHostStore(
       excludedWorkspaceIds: emptyExcludedWorkspaces,
       nonResumableIds: new Set(),
       botSessionNames: new Map(),
+      searchFilesBySid: new Map(),
     }
   }
 
@@ -762,6 +771,7 @@ export async function loadCompleteSessionsFromHostStore(
       excludedWorkspaceIds: emptyExcludedWorkspaces,
       nonResumableIds: new Set(),
       botSessionNames: new Map(),
+      searchFilesBySid: new Map(),
     }
   }
   if (!payload?.ok) {
@@ -773,6 +783,7 @@ export async function loadCompleteSessionsFromHostStore(
       excludedWorkspaceIds: emptyExcludedWorkspaces,
       nonResumableIds: new Set(),
       botSessionNames: new Map(),
+      searchFilesBySid: new Map(),
     }
   }
 
@@ -834,6 +845,15 @@ export async function loadCompleteSessionsFromHostStore(
 
   // 1. Ingest all search-indexed sessions (parent-backed Orca sessions first so domain parents always own their groupKey)
   const rawSearchRows = payload.searchRows ?? []
+  const searchFilesBySid = new Map<string, TranscriptFileRef[]>()
+  for (const row of rawSearchRows) {
+    if (!row?.sessionId || !row?.filePath || row.filePath.includes('#orca-journal:')) continue
+    const list = searchFilesBySid.get(row.sessionId) ?? []
+    if (!list.some((x) => x.filePath === row.filePath)) {
+      list.push({ agent: (row.agent || 'agent').toLowerCase(), filePath: row.filePath })
+      searchFilesBySid.set(row.sessionId, list)
+    }
+  }
   const preparedRows = rawSearchRows
     .filter((row) => Boolean(row?.sessionId))
     .map((row) => {
@@ -1122,6 +1142,7 @@ export async function loadCompleteSessionsFromHostStore(
     excludedWorkspaceIds,
     nonResumableIds,
     botSessionNames,
+    searchFilesBySid,
   }
 }
 

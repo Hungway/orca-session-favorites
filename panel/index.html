@@ -203,6 +203,7 @@
       .view-tab:focus-visible,
       .filter-pill:focus-visible,
       .agent-group-head:focus-visible,
+      .stats-group-head:focus-visible,
       .card-title-btn:focus-visible,
       .mini-btn:focus-visible,
       .chip-btn:focus-visible,
@@ -278,7 +279,8 @@
 
       .seg-btn:focus-visible,
       .view-tab:focus-visible,
-      .agent-group-head:focus-visible {
+      .agent-group-head:focus-visible,
+      .stats-group-head:focus-visible {
         outline-offset: -2px;
       }
 
@@ -903,8 +905,202 @@
         transition: transform 140ms ease-out;
       }
 
-      .agent-group-head[aria-expanded="true"] .group-chevron {
+      .agent-group-head[aria-expanded="true"] .group-chevron,
+      .stats-group-head[aria-expanded="true"] .group-chevron {
         transform: rotate(90deg);
+      }
+
+      /* Stats View (reuses native neutral palette and section rhythm) */
+      .stats-summary {
+        padding: 10px 12px 9px;
+        border-bottom: 1px solid var(--border);
+        background: var(--bg);
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+
+      .stats-summary-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+        min-width: 0;
+      }
+
+      .stats-total {
+        font-size: 18px;
+        font-weight: 600;
+        line-height: 1.2;
+        letter-spacing: -0.02em;
+        color: var(--fg);
+        white-space: nowrap;
+      }
+
+      .stats-coverage {
+        font-size: 11px;
+        color: var(--fg-muted);
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      .stats-metrics {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 4px 12px;
+      }
+
+      .stats-metric {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 6px;
+        min-width: 0;
+        font-size: 11.5px;
+        line-height: 1.4;
+      }
+
+      .stats-metric-label {
+        color: var(--fg-muted);
+        flex-shrink: 0;
+      }
+
+      .stats-metric-val {
+        color: var(--fg);
+        font-weight: 500;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .stats-note {
+        font-size: 10.5px;
+        line-height: 1.4;
+        color: var(--fg-muted);
+      }
+
+      .stats-group-head {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        width: 100%;
+        padding: 7px 12px;
+        border: 0;
+        border-bottom: 1px solid var(--border);
+        background: var(--section-bg);
+        color: var(--fg);
+        font: inherit;
+        text-align: start;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+      }
+
+      @media (hover: hover) {
+        .stats-group-head:hover {
+          background: var(--muted);
+        }
+      }
+
+      .stats-group-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        width: 100%;
+        min-width: 0;
+      }
+
+      .stats-group-name {
+        flex: 1;
+        min-width: 0;
+        font-size: 12px;
+        font-weight: 600;
+        line-height: calc(16 / 12);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .stats-group-total {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--fg);
+        white-space: nowrap;
+      }
+
+      .stats-group-total.muted {
+        font-weight: 500;
+        color: var(--fg-muted);
+      }
+
+      .stats-group-sub {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 1px 12px;
+        width: 100%;
+        font-size: 11px;
+        font-weight: 400;
+        line-height: 1.4;
+        color: var(--fg-muted);
+      }
+
+      .stats-group-sub-item {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 6px;
+        min-width: 0;
+      }
+
+      .stats-group-sub-val {
+        color: var(--fg);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .card-tokens {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        margin-top: 3px;
+      }
+
+      .card-tokens-main {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 12px;
+        line-height: 1.4;
+      }
+
+      .card-tokens-total {
+        font-weight: 600;
+        color: var(--fg);
+        white-space: nowrap;
+      }
+
+      .card-tokens-hit {
+        font-size: 11px;
+        color: var(--fg-muted);
+        white-space: nowrap;
+      }
+
+      .card-tokens-sub {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 2px 5px;
+        font-size: 11px;
+        line-height: 1.35;
+        color: var(--fg-muted);
+      }
+
+      .card-tokens-empty {
+        font-size: 11.5px;
+        line-height: 1.4;
+        color: var(--fg-muted);
       }
 
       @media (prefers-reduced-motion: reduce) {
@@ -1075,6 +1271,14 @@
           multiTurnOnly: false,
           historyGroupExpansion: new Map(),
           searchGroupExpansion: new Map(),
+          tokenStatsById: {},
+          statsScanning: false,
+          statsLoaded: false,
+          statsDirty: true,
+          statsHostErrors: {},
+          statsGroupByAgent: true,
+          statsSortDir: 'desc',
+          statsGroupExpansion: new Map(),
         }
 
         const els = {
@@ -1358,8 +1562,8 @@
           const hostPrefix = hostObj ? hostObj.label + ' ' : ''
           if (state.selectedView === 'favorites') {
             els.searchInput.placeholder = '搜索' + hostPrefix + '收藏会话…'
-          } else if (state.selectedView === 'active') {
-            els.searchInput.placeholder = '筛选' + hostPrefix + '活跃会话…'
+          } else if (state.selectedView === 'stats') {
+            els.searchInput.placeholder = '筛选' + hostPrefix + '统计会话…'
           } else if (hostObj && hostObj.kind === 'environment') {
             els.searchInput.placeholder = '输入关键词搜索 ' + hostObj.label + ' 远程历史…'
           } else {
@@ -1406,8 +1610,8 @@
           const countSource =
             state.selectedView === 'favorites'
               ? state.favorites
-              : state.selectedView === 'active'
-                ? state.liveSessions
+              : state.selectedView === 'stats'
+                ? state.historySessions
                 : getVisibleHistoryBase()
 
           els.serverBar.innerHTML = hostItems
@@ -1434,13 +1638,12 @@
 
         function renderViewTabs() {
           const favCount = countForHost(state.favorites, state.selectedHost)
-          const liveCount = countForHost(state.liveSessions, state.selectedHost)
           const histCount = countForHost(getVisibleHistoryBase(), state.selectedHost)
 
           const tabs = [
             { id: 'favorites', label: '已收藏', count: favCount },
-            { id: 'active', label: '活跃会话', count: liveCount },
             { id: 'history', label: '历史会话', count: histCount },
+            { id: 'stats', label: '统计', count: 0 },
           ]
 
           els.viewTabs.innerHTML = tabs
@@ -1462,6 +1665,174 @@
               )
             })
             .join('')
+        }
+
+        function formatBillionTokens(tokens) {
+          if (typeof tokens !== 'number' || !Number.isFinite(tokens) || tokens <= 0) return '0 B'
+          const b = tokens / 1e9
+          if (tokens >= 1000000) return b.toFixed(4) + ' B'
+          if (tokens >= 100000) return b.toFixed(5) + ' B'
+          if (tokens >= 1000) return b.toFixed(6) + ' B'
+          return '<0.000001 B'
+        }
+
+        function formatExactTokens(tokens) {
+          if (typeof tokens !== 'number' || !Number.isFinite(tokens) || tokens <= 0) return '0'
+          return Math.round(tokens).toLocaleString('en-US')
+        }
+
+        function formatCacheHitRate(rate) {
+          if (typeof rate !== 'number' || !Number.isFinite(rate) || rate < 0) return '—'
+          return (rate * 100).toFixed(1) + '%'
+        }
+
+        function buildUsageTooltips(usage) {
+          const inp = usage.inputTokens || 0
+          const nci = usage.nonCachedInputTokens || 0
+          const cw = usage.cacheWriteTokens || 0
+          const cr = usage.cacheReadTokens || 0
+          const out = usage.outputTokens || 0
+          const tot = usage.totalTokens || 0
+          const denom = inp + cr
+          return {
+            total:
+              '总计：' +
+              formatExactTokens(tot) +
+              ' tokens（输入 ' +
+              formatExactTokens(inp) +
+              ' · 缓存 ' +
+              formatExactTokens(cr) +
+              ' · 输出 ' +
+              formatExactTokens(out) +
+              '）',
+            input:
+              cw > 0
+                ? '输入：' +
+                  formatExactTokens(inp) +
+                  ' tokens（新输入 ' +
+                  formatExactTokens(nci) +
+                  ' + 缓存写入 ' +
+                  formatExactTokens(cw) +
+                  '）'
+                : '输入：' + formatExactTokens(inp) + ' tokens',
+            cache: '缓存读取：' + formatExactTokens(cr) + ' tokens',
+            output: '输出：' + formatExactTokens(out) + ' tokens',
+            hit:
+              denom > 0 && usage.cacheHitRate != null
+                ? '缓存命中率：' +
+                  (usage.cacheHitRate * 100).toFixed(2) +
+                  '%（' +
+                  formatExactTokens(cr) +
+                  ' / ' +
+                  formatExactTokens(denom) +
+                  '）'
+                : '缓存命中率：无输入数据',
+          }
+        }
+
+        function sumUsageList(sessions) {
+          let nci = 0
+          let cw = 0
+          let cr = 0
+          let out = 0
+          let withData = 0
+          for (const s of sessions) {
+            const entry = state.tokenStatsById[s.favoriteId]
+            const u = entry && entry.hasData ? entry.usage : null
+            if (!u) continue
+            withData += 1
+            nci += u.nonCachedInputTokens || 0
+            cw += u.cacheWriteTokens || 0
+            cr += u.cacheReadTokens || 0
+            out += u.outputTokens || 0
+          }
+          if (withData === 0) {
+            return { usage: null, withDataCount: 0, totalCount: sessions.length }
+          }
+          const inputTokens = nci + cw
+          const totalTokens = inputTokens + cr + out
+          const denom = inputTokens + cr
+          return {
+            usage: {
+              nonCachedInputTokens: nci,
+              cacheWriteTokens: cw,
+              cacheReadTokens: cr,
+              outputTokens: out,
+              inputTokens,
+              totalTokens,
+              cacheHitRate: denom > 0 ? cr / denom : null,
+            },
+            withDataCount: withData,
+            totalCount: sessions.length,
+          }
+        }
+
+        function sortSessionsByTokens(sessions, dir) {
+          return [...sessions].sort((a, b) => {
+            const sa = state.tokenStatsById[a.favoriteId]
+            const sb = state.tokenStatsById[b.favoriteId]
+            const hasA = Boolean(sa && sa.hasData && sa.usage)
+            const hasB = Boolean(sb && sb.hasData && sb.usage)
+            if (hasA !== hasB) return hasA ? -1 : 1
+            if (hasA && hasB) {
+              const diff =
+                dir === 'asc'
+                  ? sa.usage.totalTokens - sb.usage.totalTokens
+                  : sb.usage.totalTokens - sa.usage.totalTokens
+              if (diff !== 0) return diff
+            }
+            const td = (b.updatedAt || 0) - (a.updatedAt || 0)
+            if (td !== 0) return td
+            return String(a.favoriteId || '').localeCompare(String(b.favoriteId || ''))
+          })
+        }
+
+        function renderCardTokens(entry) {
+          if (!entry && state.statsScanning) {
+            return '<div class="card-tokens card-tokens-empty">统计中…</div>'
+          }
+          if (!entry || !entry.hasData || !entry.usage) {
+            return (
+              '<div class="card-tokens card-tokens-empty" title="未在会话记录中找到 token 用量数据，不计入合计">无数据</div>'
+            )
+          }
+          const u = entry.usage
+          const tips = buildUsageTooltips(u)
+          return (
+            '<div class="card-tokens">' +
+            '<div class="card-tokens-main">' +
+            '<span class="card-tokens-total num" title="' +
+            escapeHtml(tips.total) +
+            '">' +
+            escapeHtml(formatBillionTokens(u.totalTokens)) +
+            '</span>' +
+            '<span class="card-tokens-hit num" title="' +
+            escapeHtml(tips.hit) +
+            '">命中 ' +
+            escapeHtml(formatCacheHitRate(u.cacheHitRate)) +
+            '</span>' +
+            '</div>' +
+            '<div class="card-tokens-sub num">' +
+            '<span title="' +
+            escapeHtml(tips.input) +
+            '">输入 ' +
+            escapeHtml(formatBillionTokens(u.inputTokens)) +
+            '</span>' +
+            '<span class="sep">·</span>' +
+            '<span title="' +
+            escapeHtml(tips.cache) +
+            '">缓存 ' +
+            escapeHtml(formatBillionTokens(u.cacheReadTokens)) +
+            '</span>' +
+            '<span class="sep">·</span>' +
+            '<span title="' +
+            escapeHtml(tips.output) +
+            '">输出 ' +
+            escapeHtml(formatBillionTokens(u.outputTokens)) +
+            '</span>' +
+            '</div>' +
+            '</div>'
+          )
         }
 
         function renderPreviewDrawer(cardKey, item) {
@@ -1618,8 +1989,11 @@
             : ''
 
           const snippetText = item.snippet || live?.snippet || null
-          const snippetHtml =
-            !isExpanded && snippetText
+          const bodyHtml = opts.showTokens
+            ? !isExpanded
+              ? renderCardTokens(opts.tokenEntry)
+              : ''
+            : !isExpanded && snippetText
               ? '<div class="card-snippet">' + escapeHtml(snippetText) + '</div>'
               : ''
 
@@ -1728,7 +2102,7 @@
             '</button>' +
             '</div>' +
             '</div>' +
-            snippetHtml +
+            bodyHtml +
             '<div class="card-info">' +
             liveDot +
             infoParts.join('<span class="sep">·</span>') +
@@ -1828,10 +2202,10 @@
                 '<div>' +
                 (state.query
                   ? '换个关键词试试，或切换到「全部」服务器查看。'
-                  : '在「活跃会话」或「历史会话」中点星标即可收藏，也可按 <span class="kbd">⌘⇧D</span> 收藏当前活跃会话。') +
+                  : '在「历史会话」中点星标即可收藏，也可按 <span class="kbd">⌘⇧D</span> 收藏当前活跃会话。') +
                 '</div>' +
                 (!state.query
-                  ? '<div class="empty-actions"><button class="mini-btn" type="button" data-jump-view="active">查看活跃会话</button><button class="mini-btn" type="button" data-jump-view="history">查看历史会话</button></div>'
+                  ? '<div class="empty-actions"><button class="mini-btn" type="button" data-jump-view="history">查看历史会话</button></div>'
                   : '') +
                 '</div>'
               return
@@ -1852,38 +2226,252 @@
             return
           }
 
-          if (state.selectedView === 'active') {
-            const list = state.liveSessions.filter((s) =>
-              matchesFilter(s, state.selectedHost, state.query),
+          if (state.selectedView === 'stats') {
+            const trimmed = state.query.trim()
+            const filtered = state.historySessions.filter((s) =>
+              matchesFilter(s, state.selectedHost, trimmed),
             )
-            if (list.length === 0) {
-              const hostObj = getSelectedHostObj()
+            const summary = sumUsageList(filtered)
+            const u = summary.usage
+            const tips = u ? buildUsageTooltips(u) : null
+
+            const coverageText = state.statsScanning
+              ? '统计中… ' + summary.withDataCount + '/' + summary.totalCount
+              : summary.withDataCount === summary.totalCount
+                ? summary.totalCount + ' 个会话'
+                : summary.withDataCount + '/' + summary.totalCount + ' 有数据'
+
+            const summaryHtml =
+              '<section class="stats-summary" aria-label="Token 用量合计">' +
+              '<div class="stats-summary-head">' +
+              '<span class="stats-total num"' +
+              (tips ? ' title="' + escapeHtml(tips.total) + '"' : '') +
+              '>' +
+              (u ? escapeHtml(formatBillionTokens(u.totalTokens)) : state.statsScanning ? '统计中…' : '无数据') +
+              '</span>' +
+              '<span class="stats-coverage num">' +
+              escapeHtml(coverageText) +
+              '</span>' +
+              '</div>' +
+              '<div class="stats-metrics">' +
+              '<div class="stats-metric" title="' +
+              escapeHtml(tips ? tips.input : '无数据') +
+              '"><span class="stats-metric-label">输入</span><span class="stats-metric-val num">' +
+              escapeHtml(u ? formatBillionTokens(u.inputTokens) : '—') +
+              '</span></div>' +
+              '<div class="stats-metric" title="' +
+              escapeHtml(tips ? tips.cache : '无数据') +
+              '"><span class="stats-metric-label">缓存</span><span class="stats-metric-val num">' +
+              escapeHtml(u ? formatBillionTokens(u.cacheReadTokens) : '—') +
+              '</span></div>' +
+              '<div class="stats-metric" title="' +
+              escapeHtml(tips ? tips.output : '无数据') +
+              '"><span class="stats-metric-label">输出</span><span class="stats-metric-val num">' +
+              escapeHtml(u ? formatBillionTokens(u.outputTokens) : '—') +
+              '</span></div>' +
+              '<div class="stats-metric" title="' +
+              escapeHtml(tips ? tips.hit : '无数据') +
+              '"><span class="stats-metric-label">命中率</span><span class="stats-metric-val num">' +
+              escapeHtml(u ? formatCacheHitRate(u.cacheHitRate) : '—') +
+              '</span></div>' +
+              '</div>' +
+              '<div class="stats-note">口径：缓存指命中读取，缓存写入并入输入；命中率 = 缓存 ÷ (输入 + 缓存)；无数据不计入合计。</div>' +
+              '</section>'
+
+            const toolbarHtml =
+              '<div class="filter-strip">' +
+              '<div class="filter-pills" role="group" aria-label="分组方式">' +
+              '<button class="filter-pill' +
+              (!state.statsGroupByAgent ? ' active' : '') +
+              '" type="button" aria-pressed="' +
+              String(!state.statsGroupByAgent) +
+              '" data-stats-group="flat">不分组</button>' +
+              '<button class="filter-pill' +
+              (state.statsGroupByAgent ? ' active' : '') +
+              '" type="button" aria-pressed="' +
+              String(state.statsGroupByAgent) +
+              '" data-stats-group="agent">按智能体</button>' +
+              '</div>' +
+              '<div class="filter-pills" role="group" aria-label="排序方向">' +
+              '<button class="filter-pill' +
+              (state.statsSortDir === 'desc' ? ' active' : '') +
+              '" type="button" aria-pressed="' +
+              String(state.statsSortDir === 'desc') +
+              '" data-stats-sort="desc">高→低</button>' +
+              '<button class="filter-pill' +
+              (state.statsSortDir === 'asc' ? ' active' : '') +
+              '" type="button" aria-pressed="' +
+              String(state.statsSortDir === 'asc') +
+              '" data-stats-sort="asc">低→高</button>' +
+              '</div>' +
+              '</div>'
+
+            const activeErrors = Object.entries(state.statsHostErrors || {}).filter(
+              ([hk, msg]) => msg && (state.selectedHost === 'all' || hk === state.selectedHost),
+            )
+            const errorHtml =
+              activeErrors.length > 0
+                ? '<div class="remote-hint">' +
+                  escapeHtml(activeErrors.map(([, msg]) => msg).join('；')) +
+                  '</div>'
+                : ''
+
+            if (filtered.length === 0) {
               els.list.innerHTML =
+                summaryHtml +
+                toolbarHtml +
+                errorHtml +
                 '<div class="empty">' +
                 '<div class="empty-title">' +
-                (state.query ? '没有匹配的活跃会话' : '暂无活跃会话') +
+                (trimmed ? '没有匹配的统计会话' : '暂无可统计的历史会话') +
                 '</div>' +
                 '<div>' +
-                (hostObj && !hostObj.online
-                  ? hostObj.label + ' 当前离线，请检查连接后刷新。'
-                  : '左侧工作区中已打开的智能体会话会显示在这里。') +
+                (trimmed ? '换个关键词试试，或切换到「全部」服务器查看。' : '刷新后将自动统计各服务器历史会话的 token 用量。') +
                 '</div>' +
                 '</div>'
               return
             }
-            const liveDupKeys = findDuplicateTitleKeys(list)
-            els.list.innerHTML = list
-              .map((s) => {
-                const key = 'live:' + s.favoriteId
-                cardIndex.set(key, { item: s, favoriteId: s.favoriteId, isFavTab: false })
-                return renderCard(key, s, {
-                  isFavTab: false,
-                  starred: favIds.has(s.favoriteId),
-                  live: s,
-                  showStartTime: liveDupKeys.has(titleDisambigKey(s)),
+
+            const statsDupKeys = findDuplicateTitleKeys(filtered)
+
+            if (!state.statsGroupByAgent) {
+              const sorted = sortSessionsByTokens(filtered, state.statsSortDir)
+              const cardsHtml = sorted
+                .map((s) => {
+                  const key = 'stats:' + s.favoriteId
+                  cardIndex.set(key, { item: s, favoriteId: s.favoriteId, isFavTab: false })
+                  return renderCard(key, s, {
+                    isFavTab: false,
+                    starred: favIds.has(s.favoriteId),
+                    live: liveMap.get(s.favoriteId) || null,
+                    showStartTime: statsDupKeys.has(titleDisambigKey(s)),
+                    showTokens: true,
+                    tokenEntry: state.tokenStatsById[s.favoriteId] || null,
+                  })
                 })
+                .join('')
+              els.list.innerHTML = summaryHtml + toolbarHtml + errorHtml + cardsHtml
+              return
+            }
+
+            const groupMap = new Map()
+            for (const s of filtered) {
+              const ag = String(s.agent || 'other').toLowerCase()
+              if (!groupMap.has(ag)) groupMap.set(ag, [])
+              groupMap.get(ag).push(s)
+            }
+            const groups = [...groupMap.entries()]
+              .map(([agentKey, items]) => {
+                const sortedItems = sortSessionsByTokens(items, state.statsSortDir)
+                const sub = sumUsageList(sortedItems)
+                return { agentKey, items: sortedItems, sub }
+              })
+              .sort((a, b) => {
+                const hasA = Boolean(a.sub.usage)
+                const hasB = Boolean(b.sub.usage)
+                if (hasA !== hasB) return hasA ? -1 : 1
+                if (hasA && hasB) {
+                  const diff =
+                    state.statsSortDir === 'asc'
+                      ? a.sub.usage.totalTokens - b.sub.usage.totalTokens
+                      : b.sub.usage.totalTokens - a.sub.usage.totalTokens
+                  if (diff !== 0) return diff
+                }
+                if (b.items.length !== a.items.length) return b.items.length - a.items.length
+                return a.agentKey.localeCompare(b.agentKey)
+              })
+
+            const defaultExpanded = Boolean(trimmed) || groups.length === 1
+            const groupsHtml = groups
+              .map(({ agentKey, items, sub }) => {
+                const isOpen = state.statsGroupExpansion.get(agentKey) ?? defaultExpanded
+                const gu = sub.usage
+                const gTips = gu ? buildUsageTooltips(gu) : null
+                const subLine = gu
+                  ? '<div class="stats-group-sub">' +
+                    '<span class="stats-group-sub-item" title="' +
+                    escapeHtml(gTips.input) +
+                    '"><span>输入</span><span class="stats-group-sub-val num">' +
+                    escapeHtml(formatBillionTokens(gu.inputTokens)) +
+                    '</span></span>' +
+                    '<span class="stats-group-sub-item" title="' +
+                    escapeHtml(gTips.cache) +
+                    '"><span>缓存</span><span class="stats-group-sub-val num">' +
+                    escapeHtml(formatBillionTokens(gu.cacheReadTokens)) +
+                    '</span></span>' +
+                    '<span class="stats-group-sub-item" title="' +
+                    escapeHtml(gTips.output) +
+                    '"><span>输出</span><span class="stats-group-sub-val num">' +
+                    escapeHtml(formatBillionTokens(gu.outputTokens)) +
+                    '</span></span>' +
+                    '<span class="stats-group-sub-item" title="' +
+                    escapeHtml(gTips.hit) +
+                    '"><span>命中率</span><span class="stats-group-sub-val num">' +
+                    escapeHtml(formatCacheHitRate(gu.cacheHitRate)) +
+                    '</span></span>' +
+                    '</div>'
+                  : ''
+
+                const cardsHtml = isOpen
+                  ? '<div class="agent-group-body">' +
+                    items
+                      .map((s) => {
+                        const key = 'stats:' + s.favoriteId
+                        cardIndex.set(key, { item: s, favoriteId: s.favoriteId, isFavTab: false })
+                        return renderCard(key, s, {
+                          isFavTab: false,
+                          starred: favIds.has(s.favoriteId),
+                          live: liveMap.get(s.favoriteId) || null,
+                          showStartTime: statsDupKeys.has(titleDisambigKey(s)),
+                          showTokens: true,
+                          tokenEntry: state.tokenStatsById[s.favoriteId] || null,
+                        })
+                      })
+                      .join('') +
+                    '</div>'
+                  : ''
+
+                const countTip =
+                  sub.withDataCount === sub.totalCount
+                    ? sub.totalCount + ' 个会话'
+                    : sub.withDataCount + '/' + sub.totalCount + ' 个会话有数据'
+
+                return (
+                  '<section class="agent-group">' +
+                  '<button class="stats-group-head" type="button" data-toggle-stats-group="' +
+                  escapeHtml(agentKey) +
+                  '" aria-expanded="' +
+                  String(isOpen) +
+                  '">' +
+                  '<div class="stats-group-top">' +
+                  '<span class="stats-group-name">' +
+                  escapeHtml(formatAgentLabel(agentKey)) +
+                  '</span>' +
+                  '<span class="agent-group-right">' +
+                  '<span class="stats-group-total num' +
+                  (gu ? '' : ' muted') +
+                  '"' +
+                  (gTips ? ' title="' + escapeHtml(gTips.total) + '"' : '') +
+                  '>' +
+                  escapeHtml(gu ? formatBillionTokens(gu.totalTokens) : state.statsScanning ? '统计中…' : '无数据') +
+                  '</span>' +
+                  '<span class="agent-count-pill num" title="' +
+                  escapeHtml(countTip) +
+                  '">' +
+                  items.length +
+                  '</span>' +
+                  ICONS.groupChevron +
+                  '</span>' +
+                  '</div>' +
+                  subLine +
+                  '</button>' +
+                  cardsHtml +
+                  '</section>'
+                )
               })
               .join('')
+
+            els.list.innerHTML = summaryHtml + toolbarHtml + errorHtml + groupsHtml
             return
           }
 
@@ -2171,6 +2759,26 @@
           searchTimer = setTimeout(() => void runRemoteSearch(false), 260)
         }
 
+        function applyTokenStats(snap) {
+          if (!snap || typeof snap !== 'object') return
+          state.tokenStatsById = snap.bySessionId && typeof snap.bySessionId === 'object' ? snap.bySessionId : {}
+          state.statsScanning = snap.scanning === true
+          state.statsHostErrors = snap.hostErrors && typeof snap.hostErrors === 'object' ? snap.hostErrors : {}
+          state.statsLoaded = true
+          state.statsDirty = false
+          if (state.selectedView === 'stats') {
+            renderList()
+          }
+        }
+
+        async function loadTokenStats() {
+          if (!window.orca?.plugin) return
+          try {
+            const snap = await window.orca.plugin.request('stats.get')
+            applyTokenStats(snap)
+          } catch {}
+        }
+
         async function refreshNow() {
           els.refreshBtn.classList.add('spinning')
           try {
@@ -2178,6 +2786,10 @@
             applySnapshot(snap)
             if (state.selectedView === 'history' && state.query.trim()) {
               void runRemoteSearch(true)
+            } else if (state.selectedView === 'stats') {
+              void loadTokenStats()
+            } else {
+              state.statsDirty = true
             }
           } catch (err) {
             showToast('刷新失败：' + (err?.message || '未知错误'))
@@ -2209,6 +2821,8 @@
           renderAll()
           if (state.selectedView === 'history' && state.query.trim()) {
             void runRemoteSearch(false)
+          } else if (state.selectedView === 'stats' && (!state.statsLoaded || state.statsDirty)) {
+            void loadTokenStats()
           }
         })
 
@@ -2248,6 +2862,30 @@
             return
           }
 
+          const statsGroupModeBtn = e.target.closest('[data-stats-group]')
+          if (statsGroupModeBtn) {
+            state.statsGroupByAgent = statsGroupModeBtn.getAttribute('data-stats-group') === 'agent'
+            renderList()
+            return
+          }
+
+          const statsSortBtn = e.target.closest('[data-stats-sort]')
+          if (statsSortBtn) {
+            state.statsSortDir = statsSortBtn.getAttribute('data-stats-sort') === 'asc' ? 'asc' : 'desc'
+            renderList()
+            return
+          }
+
+          const statsGroupToggle = e.target.closest('[data-toggle-stats-group]')
+          if (statsGroupToggle) {
+            const ag = statsGroupToggle.getAttribute('data-toggle-stats-group')
+            if (ag) {
+              state.statsGroupExpansion.set(ag, statsGroupToggle.getAttribute('aria-expanded') !== 'true')
+              renderList()
+            }
+            return
+          }
+
           const groupBtn = e.target.closest('[data-toggle-agent-group]')
           if (groupBtn) {
             const ag = groupBtn.getAttribute('data-toggle-agent-group')
@@ -2261,7 +2899,7 @@
 
           const jumpBtn = e.target.closest('[data-jump-view]')
           if (jumpBtn) {
-            state.selectedView = jumpBtn.getAttribute('data-jump-view') || 'active'
+            state.selectedView = jumpBtn.getAttribute('data-jump-view') || 'history'
             renderAll()
             return
           }
@@ -2454,6 +3092,17 @@
               const snap = await window.orca.plugin.request('state.get')
               applySnapshot(snap)
             } catch {}
+          })
+
+          window.orca.plugin.on('stats.changed', (payload) => {
+            if (payload && typeof payload.scanning === 'boolean') {
+              state.statsScanning = payload.scanning
+            }
+            if (state.selectedView === 'stats') {
+              void loadTokenStats()
+            } else {
+              state.statsDirty = true
+            }
           })
 
           reportVisibility()

@@ -183,3 +183,33 @@ export interface HistoryJumpResult {
   scopeSwitched?: boolean
   opened?: boolean
 }
+
+export interface TokenUsage {
+  /** Non-cached input tokens (excluding cache read and cache write) */
+  nonCachedInputTokens: number
+  /** Cache write / creation input tokens (merged into inputTokens for display and totals) */
+  cacheWriteTokens: number
+  /** Cache hit read input tokens */
+  cacheReadTokens: number
+  /** Output tokens (including thinking/reasoning tokens reported inside provider output) */
+  outputTokens: number
+  /** Displayed Input tokens = nonCachedInputTokens + cacheWriteTokens */
+  inputTokens: number
+  /** Total tokens = inputTokens + cacheReadTokens + outputTokens */
+  totalTokens: number
+  /** Cache hit rate in [0, 1] = cacheReadTokens / (inputTokens + cacheReadTokens), or null if 0 */
+  cacheHitRate: number | null
+}
+
+export interface SessionTokenStatsEntry {
+  favoriteId: string
+  hasData: boolean
+  usage: TokenUsage | null
+}
+
+export interface TokenStatsSnapshot {
+  bySessionId: Record<string, SessionTokenStatsEntry>
+  scanning: boolean
+  hostErrors?: Record<string, string>
+  updatedAt: number
+}

@@ -4,7 +4,15 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import {
   loadCompleteSessionsFromHostStore,
   readFullTranscriptFromHostStore,
+  type TranscriptFileRef,
 } from './session-store.ts'
+import {
+  assignSessionTranscriptFiles,
+  cacheEntryToStatsEntry,
+  parseStoredTokenCache,
+  scanHostTokenStats,
+  type StoredTokenCache,
+} from './token-stats.ts'
 import { jumpToOrcaAgentHistory, runInOrcaMain, writeSystemClipboard } from './history-jump.ts'
 import { buildStarIndex, NativeStarBridge } from './native-stars.ts'
 import {
@@ -49,6 +57,8 @@ import type {
   SearchSessionsResponse,
   SessionPreviewResult,
   SessionRecord,
+  SessionTokenStatsEntry,
+  TokenStatsSnapshot,
   TranscriptMessage,
   WorkspaceSnapshot,
 } from './types.ts'
@@ -56,6 +66,7 @@ import type {
 const PANEL_ID = 'favorites-panel'
 const STORAGE_KEY = 'favorites.v1'
 const HOSTS_CACHE_KEY = 'hosts.v1'
+const TOKEN_CACHE_KEY = 'tokenStatsCache.v1'
 const PING_TIMEOUT_MS = 220
 const REOPEN_CONFIRM_MS = 450
 const REFRESH_MIN_INTERVAL_MS = 12_000
@@ -97,6 +108,14 @@ export default function activate(orca: OrcaWorkerApi) {
   let lastUpdatedAt = 0
   let inFlightRefresh: Promise<PanelStateSnapshot> | null = null
   let workingPluginKey: string | null = null
+  let tokenCache: StoredTokenCache = { version: 1, entries: {} }
+  let hostSearchFiles = new Map<string, Map<string, TranscriptFileRef[]>>()
+  let hostStoreLoadedOk = new Set<string>()
+  let tokenScanInFlight: Promise<void> | null = null
+  let tokenScanPending = false
+  let tokenScanning = false
+  let tokenStatsUpdatedAt = 0
+  let tokenHostErrors: Record<string, string> = {}
 
   const pendingPings = new Map<string, () => void>()
   let panelReportedVisible: boolean | null = null
@@ -156,6 +175,87 @@ export default function activate(orca: OrcaWorkerApi) {
     orca.panels.post('state.changed', { updatedAt: lastUpdatedAt || Date.now() })
   }
 
+  function broadcastStatsChanged() {
+    orca.panels.post('stats.changed', {
+      updatedAt: tokenStatsUpdatedAt || Date.now(),
+      scanning: tokenScanning,
+    })
+  }
+
+  function currentTokenStatsSnapshot(): TokenStatsSnapshot {
+    const bySessionId: Record<string, SessionTokenStatsEntry> = {}
+    for (const s of historySessions) {
+      const cached = tokenCache.entries[s.favoriteId]
+      if (cached) {
+        bySessionId[s.favoriteId] = cacheEntryToStatsEntry(s.favoriteId, cached)
+      } else if (!tokenScanning) {
+        bySessionId[s.favoriteId] = { favoriteId: s.favoriteId, hasData: false, usage: null }
+      }
+    }
+    return {
+      bySessionId,
+      scanning: tokenScanning,
+      hostErrors: { ...tokenHostErrors },
+      updatedAt: tokenStatsUpdatedAt,
+    }
+  }
+
+  function refreshTokenStats(reason: string): Promise<void> {
+    if (tokenScanInFlight) {
+      tokenScanPending = true
+      return tokenScanInFlight
+    }
+    const targetHosts = hosts.filter((h) => hostStoreLoadedOk.has(h.key))
+    if (targetHosts.length === 0) return Promise.resolve()
+
+    tokenScanning = true
+    broadcastStatsChanged()
+
+    tokenScanInFlight = (async () => {
+      try {
+        await Promise.all(
+          targetHosts.map(async (host) => {
+            const hostSessions = historySessions.filter((s) => s.hostKey === host.key)
+            const filesBySid = hostSearchFiles.get(host.key) ?? new Map<string, TranscriptFileRef[]>()
+            const sessionFiles = assignSessionTranscriptFiles(hostSessions, filesBySid)
+            const res = await scanHostTokenStats(host, hostSessions, sessionFiles, tokenCache.entries)
+            if (res.ok) {
+              const nextEntries: Record<string, StoredTokenCache['entries'][string]> = {}
+              const prefix = `${host.key}::`
+              for (const [k, v] of Object.entries(tokenCache.entries)) {
+                if (!k.startsWith(prefix)) nextEntries[k] = v
+              }
+              Object.assign(nextEntries, res.entries)
+              tokenCache = { version: 1, entries: nextEntries }
+              delete tokenHostErrors[host.key]
+              tokenStatsUpdatedAt = Date.now()
+              await orca.storage.set(TOKEN_CACHE_KEY, tokenCache as any).catch((err) => {
+                orca.log(`tokenCache storage.set failed: ${err?.message ?? err}`)
+              })
+              orca.log(
+                `[${reason}] token stats ${host.label}: updated=${res.updatedCount}, cached=${res.unchangedCount}`,
+              )
+              broadcastStatsChanged()
+            } else if (res.error) {
+              tokenHostErrors[host.key] = res.error
+              orca.log(`[${reason}] token stats ${host.label} failed: ${res.error}`)
+            }
+          }),
+        )
+      } finally {
+        tokenScanning = false
+        tokenScanInFlight = null
+        broadcastStatsChanged()
+        if (tokenScanPending) {
+          tokenScanPending = false
+          void refreshTokenStats('queued')
+        }
+      }
+    })()
+
+    return tokenScanInFlight
+  }
+
   async function persistFavorites() {
     await orca.storage.set(STORAGE_KEY, favorites as any).catch((err) => {
       orca.log(`storage.set failed: ${err?.message ?? err}`)
@@ -212,11 +312,13 @@ export default function activate(orca: OrcaWorkerApi) {
   }
 
   async function loadStoredFavorites() {
-    const [rawFavs, rawHosts] = await Promise.all([
+    const [rawFavs, rawHosts, rawTokenCache] = await Promise.all([
       orca.storage.get(STORAGE_KEY).catch(() => null),
       orca.storage.get(HOSTS_CACHE_KEY).catch(() => null),
+      orca.storage.get(TOKEN_CACHE_KEY).catch(() => null),
     ])
     favorites = parseStoredFavorites(rawFavs)
+    tokenCache = parseStoredTokenCache(rawTokenCache)
     if (Array.isArray(rawHosts) && rawHosts.length > 0 && hosts.length === 0) {
       hosts = rawHosts as unknown as HostInfo[]
     }
@@ -321,13 +423,22 @@ export default function activate(orca: OrcaWorkerApi) {
 
         // Merge per-host nativeId -> parent complete session map (scoped by hostKey::id and raw id)
         const combinedNativeMap = new Map<string, SessionRecord>()
-        for (const res of perHostStore) {
+        const nextHostSearchFiles = new Map<string, Map<string, TranscriptFileRef[]>>()
+        const nextHostStoreLoadedOk = new Set<string>()
+        perHostStore.forEach((res, i) => {
+          const h = hosts[i]
+          if (h && res.ok) {
+            nextHostStoreLoadedOk.add(h.key)
+            nextHostSearchFiles.set(h.key, res.searchFilesBySid)
+          }
           for (const [k, v] of res.nativeIdToParent.entries()) {
             combinedNativeMap.set(`${v.hostKey}::${k}`, v)
             if (v.hostKey === 'local') combinedNativeMap.set(k, v)
           }
-        }
+        })
         nativeIdToParent = combinedNativeMap
+        hostSearchFiles = nextHostSearchFiles
+        hostStoreLoadedOk = nextHostStoreLoadedOk
 
         hosts = hosts.map((h, i) => ({
           ...h,
@@ -460,6 +571,7 @@ export default function activate(orca: OrcaWorkerApi) {
         await orca.storage.set(HOSTS_CACHE_KEY, hosts as any).catch(() => {})
         broadcastState()
         pushNativeStars()
+        void refreshTokenStats(reason)
         orca.log(
           `[${reason}] refreshed ${hosts.length} host(s), live=${liveSessions.length}, history=${historySessions.length}, favs=${favorites.length}`,
         )
@@ -707,6 +819,20 @@ export default function activate(orca: OrcaWorkerApi) {
 
   orca.panels.handle('state.refresh', async () => {
     return (await refreshAll('panel-manual')) as any
+  })
+
+  orca.panels.handle('stats.get', async () => {
+    if (hosts.length === 0 && !inFlightRefresh) {
+      void refreshAll('stats-init')
+    } else if (!tokenScanning && tokenStatsUpdatedAt === 0 && hostStoreLoadedOk.size > 0) {
+      void refreshTokenStats('stats-get')
+    }
+    return currentTokenStatsSnapshot() as any
+  })
+
+  orca.panels.handle('stats.refresh', async () => {
+    await refreshAll('stats-manual')
+    return currentTokenStatsSnapshot() as any
   })
 
   orca.panels.handle('sessions.search', async (input: any): Promise<any> => {
@@ -1008,7 +1134,7 @@ export default function activate(orca: OrcaWorkerApi) {
 
   orca.commands.register('refresh-sessions', async () => {
     const snap = await refreshAll('cmd-refresh')
-    return `已刷新 ${snap.hosts.length} 台服务器：活跃 ${snap.liveSessions.length} 个，收藏 ${snap.favorites.length} 个。`
+    return `已刷新 ${snap.hosts.length} 台服务器：历史 ${snap.historySessions.length} 个，收藏 ${snap.favorites.length} 个。`
   })
 
   stopNativeStars = () => nativeStars?.stop()

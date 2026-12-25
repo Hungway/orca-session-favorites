@@ -85,13 +85,20 @@ const fixtureFavorite = {
 
 async function loadPanel(
   favorites: unknown[] = [fixtureFavorite],
-  extra: { historySessions?: unknown[]; searchResults?: unknown[]; liveSessions?: unknown[] } = {},
+  extra: {
+    hosts?: unknown[]
+    historySessions?: unknown[]
+    searchResults?: unknown[]
+    liveSessions?: unknown[]
+    tokenStats?: Record<string, unknown>
+    statsScanning?: boolean
+  } = {},
 ) {
   const ids = ['serverBar', 'viewTabs', 'searchInput', 'searchClear', 'refreshBtn', 'list', 'menuHost', 'toast']
   const els = new Map(ids.map((id) => [id, new FakeEl(id)]))
   const requests: Array<{ method: string; params: unknown }> = []
   const snapshot = {
-    hosts: [{ key: 'local', label: '本机', kind: 'local', online: true }],
+    hosts: extra.hosts ?? [{ key: 'local', label: '本机', kind: 'local', online: true }],
     workspaces: [],
     activeHostKey: 'local',
     favorites,
@@ -106,6 +113,14 @@ async function loadPanel(
       if (method === 'state.get' || method === 'state.refresh') return snapshot
       if (method === 'sessions.jumpHistory') return { ok: true }
       if (method === 'sessions.search') return { results: extra.searchResults ?? [] }
+      if (method === 'stats.get' || method === 'stats.refresh') {
+        return {
+          bySessionId: extra.tokenStats ?? {},
+          scanning: extra.statsScanning === true,
+          hostErrors: {},
+          updatedAt: Date.now(),
+        }
+      }
       return {}
     },
   }
@@ -350,19 +365,13 @@ describe('panel multi-word search', () => {
     assert.deepEqual(titles(list.innerHTML), [])
   })
 
-  it('keeps favorite and active search results as ungrouped cards', async () => {
-    const { els } = await loadPanel([fixtureFavorite], { liveSessions: [letter, noise] })
+  it('keeps favorite search results as ungrouped cards', async () => {
+    const { els } = await loadPanel([fixtureFavorite])
     const input = els.get('searchInput')!
     const list = els.get('list')!
     input.value = '登录'
     await input.fire('input', {})
     assert.deepEqual(titles(list.innerHTML), [fixtureFavorite.title])
-    assert.doesNotMatch(list.innerHTML, /data-toggle-agent-group/)
-
-    await els.get('viewTabs')!.fire('click', target({ 'data-view': 'active' }))
-    input.value = '计划书'
-    await input.fire('input', {})
-    assert.deepEqual(titles(list.innerHTML), [letter.title])
     assert.doesNotMatch(list.innerHTML, /data-toggle-agent-group/)
   })
 
@@ -375,5 +384,156 @@ describe('panel multi-word search', () => {
     await new Promise((r) => setTimeout(r, 320))
     assert.equal(requests.filter((r) => r.method === 'sessions.search').length, 1)
     assert.deepEqual(titles(els.get('list')!.innerHTML), ['GPT 旅行2031计划书', '周报整理'])
+  })
+})
+
+describe('panel tabs and token stats view', () => {
+  const now = Date.now()
+  const makeHist = (
+    id: string,
+    hostKey: string,
+    hostLabel: string,
+    agent: string,
+    title: string,
+    ago: number,
+  ) => ({
+    favoriteId: `${hostKey}::${agent}::${id}`,
+    hostKey,
+    hostLabel,
+    envSelector: hostKey === 'local' ? null : hostLabel,
+    agent,
+    sessionId: id,
+    title,
+    workspaceName: 'demo-app',
+    sourceKind: 'history',
+    state: 'history',
+    messageCount: 10,
+    turnCount: 5,
+    updatedAt: now - ago,
+  })
+
+  const sBig = makeHist('s-big', 'local', '本机 Mac', 'codex', '架构重构与压测', 1_000)
+  const sSmall = makeHist('s-small', 'local', '本机 Mac', 'codex', '修复小图标偏移', 2_000)
+  const sRemote = makeHist('s-rem', 'env:remote-1', 'RemoteBox', 'claude', '远程构建脚本排查', 3_000)
+  const sNoData = makeHist('s-none', 'local', '本机 Mac', 'codebuddy', '早期无用量记录会话', 4_000)
+
+  const usageEntry = (
+    favoriteId: string,
+    nci: number,
+    cw: number,
+    cr: number,
+    out: number,
+  ) => {
+    const inputTokens = nci + cw
+    const totalTokens = inputTokens + cr + out
+    const denom = inputTokens + cr
+    return {
+      favoriteId,
+      hasData: true,
+      usage: {
+        nonCachedInputTokens: nci,
+        cacheWriteTokens: cw,
+        cacheReadTokens: cr,
+        outputTokens: out,
+        inputTokens,
+        totalTokens,
+        cacheHitRate: denom > 0 ? cr / denom : null,
+      },
+    }
+  }
+
+  const tokenStats = {
+    [sBig.favoriteId]: usageEntry(sBig.favoriteId, 10_000_000, 0, 190_000_000, 2_000_000),
+    [sSmall.favoriteId]: usageEntry(sSmall.favoriteId, 400_000, 0, 3_000_000, 100_000),
+    [sRemote.favoriteId]: usageEntry(sRemote.favoriteId, 100_000, 900_000, 49_000_000, 500_000),
+    [sNoData.favoriteId]: { favoriteId: sNoData.favoriteId, hasData: false, usage: null },
+  }
+
+  const hosts = [
+    { key: 'local', label: '本机 Mac', kind: 'local', online: true },
+    { key: 'env:remote-1', label: 'RemoteBox', kind: 'environment', envSelector: 'RemoteBox', online: true },
+  ]
+
+  const titles = (listHtml: string) =>
+    [...listHtml.matchAll(/<span class="card-title-text">([^<]*)<\/span>/g)].map((m) => m[1])
+
+  it('renders exactly three tabs in order (已收藏 / 历史会话 / 统计) without 活跃会话', async () => {
+    const { els } = await loadPanel([], { hosts, historySessions: [sBig, sRemote] })
+    const tabLabels = [...els.get('viewTabs')!.innerHTML.matchAll(/data-view="([^"]+)"><span>([^<]+)<\/span>/g)].map(
+      (m) => [m[1], m[2]],
+    )
+    assert.deepEqual(tabLabels, [
+      ['favorites', '已收藏'],
+      ['history', '历史会话'],
+      ['stats', '统计'],
+    ])
+    assert.doesNotMatch(els.get('viewTabs')!.innerHTML, /活跃会话/)
+    assert.doesNotMatch(els.get('list')!.innerHTML, /查看活跃会话/)
+    assert.match(els.get('list')!.innerHTML, /⌘⇧D/)
+  })
+
+  it('shows scope totals in B with exact hover tooltips, agent subtotals, flat/grouped sorting, and host filtering', async () => {
+    const { els, requests } = await loadPanel([], {
+      hosts,
+      historySessions: [sBig, sSmall, sRemote, sNoData],
+      tokenStats,
+    })
+    await els.get('viewTabs')!.fire('click', target({ 'data-view': 'stats' }))
+    await new Promise((r) => setTimeout(r, 0))
+
+    assert.equal(requests.filter((r) => r.method === 'stats.get').length, 1)
+    const listEl = els.get('list')!
+
+    // Grand total = 202M + 3.5M + 50.5M = 256M = 0.2560 B (sNoData excluded -> 3/4 有数据)
+    assert.match(listEl.innerHTML, /<span class="stats-total num" title="总计：256,000,000 tokens[^"]*">0\.2560 B<\/span>/)
+    assert.match(listEl.innerHTML, /3\/4 有数据/)
+    assert.match(listEl.innerHTML, /口径：缓存指命中读取，缓存写入并入输入/)
+
+    // Grouped by agent (desc): codex (0.2055 B), claude (0.0505 B), codebuddy (无数据)
+    const groupOrder = [...listEl.innerHTML.matchAll(/data-toggle-stats-group="([^"]+)"/g)].map((m) => m[1])
+    assert.deepEqual(groupOrder, ['codex', 'claude', 'codebuddy'])
+    assert.match(listEl.innerHTML, /0\.2055 B/)
+    assert.match(listEl.innerHTML, /0\.0505 B/)
+
+    // Expand codex group -> desc order: sBig (0.2020 B) then sSmall (0.0035 B)
+    await listEl.fire('click', target({ 'data-toggle-stats-group': 'codex', 'aria-expanded': 'false' }))
+    assert.deepEqual(titles(listEl.innerHTML), ['架构重构与压测', '修复小图标偏移'])
+    assert.match(listEl.innerHTML, /0\.0035 B/)
+
+    // Switch sort to asc inside agent groups -> groups flip to claude, codex, codebuddy; codex items flip to sSmall, sBig
+    await listEl.fire('click', target({ 'data-stats-sort': 'asc' }))
+    const ascGroupOrder = [...listEl.innerHTML.matchAll(/data-toggle-stats-group="([^"]+)"/g)].map((m) => m[1])
+    assert.deepEqual(ascGroupOrder, ['claude', 'codex', 'codebuddy'])
+    assert.deepEqual(titles(listEl.innerHTML), ['修复小图标偏移', '架构重构与压测'])
+
+    // Switch to flat (不分组) asc -> small -> remote -> big -> no-data last
+    await listEl.fire('click', target({ 'data-stats-group': 'flat' }))
+    assert.deepEqual(titles(listEl.innerHTML), [
+      '修复小图标偏移',
+      '远程构建脚本排查',
+      '架构重构与压测',
+      '早期无用量记录会话',
+    ])
+    assert.match(listEl.innerHTML, /card-tokens-empty"[^>]*>无数据<\/div>/)
+
+    // Switch flat to desc -> big -> remote -> small -> no-data last
+    await listEl.fire('click', target({ 'data-stats-sort': 'desc' }))
+    assert.deepEqual(titles(listEl.innerHTML), [
+      '架构重构与压测',
+      '远程构建脚本排查',
+      '修复小图标偏移',
+      '早期无用量记录会话',
+    ])
+
+    // Clicking a stats card triggers the exact same sessions.jumpHistory request as history cards
+    await listEl.fire('click', target({ 'data-copy-title': 'stats:' + sRemote.favoriteId }))
+    const jump = requests.find((r) => r.method === 'sessions.jumpHistory')
+    assert.equal((jump?.params as any)?.title, sRemote.title)
+    assert.equal((jump?.params as any)?.hostKey, 'env:remote-1')
+
+    // Host switch to RemoteBox scopes totals to RemoteBox only (0.0505 B)
+    await els.get('serverBar')!.fire('click', target({ 'data-host': 'env:remote-1' }))
+    assert.match(listEl.innerHTML, /0\.0505 B/)
+    assert.deepEqual(titles(listEl.innerHTML), ['远程构建脚本排查'])
   })
 })
