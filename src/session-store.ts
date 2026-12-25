@@ -54,7 +54,7 @@ export function resolveSshAliasForHost(hostName: string): string | null {
 }
 
 export const PY_LIST_SESSIONS_SCRIPT = String.raw`
-import os, sys, json, sqlite3
+import os, sys, json, sqlite3, time
 
 def pick_orca_dir(override):
     if override and os.path.isdir(override):
@@ -93,7 +93,27 @@ TIDY_UP_MARK = "Tidy-up: tidy your memory"
 
 def ro_connect(path):
     uri_path = path.replace("%", "%25").replace(" ", "%20").replace("?", "%3F").replace("#", "%23")
-    return sqlite3.connect("file:" + uri_path + "?mode=ro", uri=True, timeout=3.0)
+    con = sqlite3.connect("file:" + uri_path + "?mode=ro", uri=True, timeout=3.0)
+    try:
+        con.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+        return con
+    except sqlite3.OperationalError:
+        con.close()
+        wal = path + "-wal"
+        if os.path.exists(wal) and os.path.getsize(wal) > 0:
+            raise
+        # Orca closes some of its databases between uses. SQLite then refuses a plain read-only open
+        # (it may not create the -shm file), although the main file holds everything.
+        return sqlite3.connect("file:" + uri_path + "?mode=ro&immutable=1", uri=True, timeout=3.0)
+
+# Reads that failed. The caller keeps its last complete list instead of dropping what is missing here.
+problems = []
+started = time.time()
+
+def note(part, e):
+    text = str(e)
+    if "no such table" not in text and "no such column" not in text:
+        problems.append(part + ": " + type(e).__name__ + ": " + text[:160])
 
 def load_bot_context(base_dir):
     """Read Orca's own Bot bookkeeping (read-only) so each Bot session can be classified by source."""
@@ -114,35 +134,40 @@ def load_bot_context(base_dir):
             ppath = os.path.join(profiles_dir, name, "profile-state.db")
             if not os.path.exists(ppath):
                 continue
-            try:
-                pcon = ro_connect(ppath)
-                for domain in ("bots", "botsNewerAgents"):
-                    row = pcon.execute("SELECT payload FROM profile_state_documents WHERE domain=?", (domain,)).fetchone()
-                    if not row:
-                        continue
-                    for b in json.loads(row[0]) or []:
-                        if not isinstance(b, dict):
-                            continue
-                        fw = b.get("folderWorkspaceId")
-                        bname = b.get("name") if isinstance(b.get("name"), str) else ""
-                        if isinstance(fw, str) and fw and bname.strip():
-                            ctx["ws_to_bot"]["folder:" + fw] = bname.strip()
-                        if isinstance(b.get("id"), str) and bname.strip():
-                            ctx["bot_names"][b["id"]] = bname.strip()
-                        if isinstance(b.get("chatSessionId"), str) and b["chatSessionId"]:
-                            ctx["main_chats"].add(b["chatSessionId"])
+            for attempt in range(3):
                 try:
-                    for (payload,) in pcon.execute("SELECT payload FROM profile_state_automation_runs"):
-                        run = json.loads(payload)
-                        for k in ("chatSessionId", "terminalSessionId"):
-                            v = run.get(k)
-                            if isinstance(v, str) and v:
-                                ctx["auto_runs"].add(v)
-                except Exception:
-                    pass
-                pcon.close()
-            except Exception:
-                pass
+                    pcon = ro_connect(ppath)
+                    for domain in ("bots", "botsNewerAgents"):
+                        row = pcon.execute("SELECT payload FROM profile_state_documents WHERE domain=?", (domain,)).fetchone()
+                        if not row:
+                            continue
+                        for b in json.loads(row[0]) or []:
+                            if not isinstance(b, dict):
+                                continue
+                            fw = b.get("folderWorkspaceId")
+                            bname = b.get("name") if isinstance(b.get("name"), str) else ""
+                            if isinstance(fw, str) and fw and bname.strip():
+                                ctx["ws_to_bot"]["folder:" + fw] = bname.strip()
+                            if isinstance(b.get("id"), str) and bname.strip():
+                                ctx["bot_names"][b["id"]] = bname.strip()
+                            if isinstance(b.get("chatSessionId"), str) and b["chatSessionId"]:
+                                ctx["main_chats"].add(b["chatSessionId"])
+                    try:
+                        for (payload,) in pcon.execute("SELECT payload FROM profile_state_automation_runs"):
+                            run = json.loads(payload)
+                            for k in ("chatSessionId", "terminalSessionId"):
+                                v = run.get(k)
+                                if isinstance(v, str) and v:
+                                    ctx["auto_runs"].add(v)
+                    except Exception as e:
+                        note("automation runs", e)
+                    pcon.close()
+                    break
+                except Exception as e:
+                    if attempt == 2 or time.time() - started > 4:
+                        note("bots", e)
+                        break
+                    time.sleep(0.3)
     odb = os.path.join(base_dir, "orchestration.db")
     if os.path.exists(odb):
         try:
@@ -172,17 +197,17 @@ def load_bot_context(base_dir):
                                 "workspaceId": "folder:" + fw if isinstance(fw, str) and fw else None,
                                 "members": members,
                             })
-            except Exception:
-                pass
+            except Exception as e:
+                note("groups", e)
             try:
                 for (v,) in ocon.execute("SELECT assignee_orca_session_id FROM dispatch_contexts WHERE assignee_orca_session_id IS NOT NULL"):
                     if isinstance(v, str) and v:
                         ctx["workers"].add(v)
-            except Exception:
-                pass
+            except Exception as e:
+                note("workers", e)
             ocon.close()
-        except Exception:
-            pass
+        except Exception as e:
+            note("groups", e)
     try:
         with open(os.path.join(base_dir, "bot-look-around.json"), "r", encoding="utf-8") as fh:
             la = json.load(fh)
@@ -239,7 +264,7 @@ def classify_bot_record(sid, r, ws_id):
 
 if os.path.exists(domain_db):
     try:
-        dcon = sqlite3.connect(f"file:{domain_db}?mode=ro", uri=True, timeout=3.0)
+        dcon = ro_connect(domain_db)
         turn_stats = {}
         try:
             for sid, ut, mc in dcon.execute("""
@@ -393,13 +418,13 @@ if os.path.exists(domain_db):
             except Exception:
                 continue
         dcon.close()
-    except Exception:
-        pass
+    except Exception as e:
+        note("sessions", e)
 
 search_rows = []
 if os.path.exists(search_db):
     try:
-        scon = sqlite3.connect(f"file:{search_db}?mode=ro", uri=True, timeout=3.0)
+        scon = ro_connect(search_db)
         # Fetch latest snippet per session in one lightweight query
         last_snippets = {}
         try:
@@ -446,8 +471,8 @@ if os.path.exists(search_db):
                 "snippet": last_snippets.get(rid, ""),
             })
         scon.close()
-    except Exception:
-        pass
+    except Exception as e:
+        note("search index", e)
 
 group_rooms = []
 search_by_id = {row["sessionId"]: row for row in reversed(search_rows)}
@@ -479,6 +504,7 @@ print(json.dumps({
     "excludedSessionIds": list(excluded_session_ids),
     "botSessions": bot_sessions,
     "groupRooms": group_rooms,
+    "problems": problems,
 }, ensure_ascii=False))
 `
 
@@ -683,6 +709,29 @@ export interface HostStoreLoadResult {
   botSessionNames: Map<string, string>
   /** Real transcript file paths indexed in session-search.sqlite keyed by session_id */
   searchFilesBySid: Map<string, TranscriptFileRef[]>
+  /** Parts of Orca's records this read could not open; the list is incomplete when there are any */
+  problems: string[]
+}
+
+/** How long the last complete read may stand in for an incomplete one. */
+const COMPLETE_STORE_MAX_AGE_MS = 10 * 60_000
+
+/**
+ * An incomplete read makes conversations vanish from the list and the totals (without the Bot
+ * records, every Bot chat). The last complete read of the same host is used instead, for a while.
+ */
+export function preferCompleteStore(
+  next: HostStoreLoadResult,
+  last: { result: HostStoreLoadResult; at: number } | undefined,
+  now = Date.now(),
+): { result: HostStoreLoadResult; complete: boolean; reason: string | null } {
+  const reasons = [...next.problems]
+  if (next.ok && next.botSessionNames.size === 0 && (last?.result.botSessionNames.size ?? 0) > 0) {
+    reasons.push('no Bot records')
+  }
+  if (reasons.length === 0) return { result: next, complete: next.ok, reason: null }
+  const usable = last !== undefined && now - last.at <= COMPLETE_STORE_MAX_AGE_MS
+  return { result: usable ? last.result : next, complete: false, reason: reasons.join('; ') }
 }
 
 function parseTimestampMs(raw: string | number | null | undefined): number {
@@ -724,6 +773,7 @@ export async function loadCompleteSessionsFromHostStore(
       nonResumableIds: new Set(),
       botSessionNames: new Map(),
       searchFilesBySid: new Map(),
+      problems: [],
     }
   }
 
@@ -739,6 +789,7 @@ export async function loadCompleteSessionsFromHostStore(
       nonResumableIds: new Set(),
       botSessionNames: new Map(),
       searchFilesBySid: new Map(),
+      problems: host.kind === 'local' ? [`list failed: ${run.error ?? 'unknown'}`] : [],
     }
   }
 
@@ -750,6 +801,7 @@ export async function loadCompleteSessionsFromHostStore(
     excludedWorkspaces?: string[]
     excludedSessionIds?: string[]
     botSessions?: Record<string, string>
+    problems?: string[]
     groupRooms?: Array<{
       groupId: string
       threadId: string | null
@@ -772,6 +824,7 @@ export async function loadCompleteSessionsFromHostStore(
       nonResumableIds: new Set(),
       botSessionNames: new Map(),
       searchFilesBySid: new Map(),
+      problems: ['unreadable list'],
     }
   }
   if (!payload?.ok) {
@@ -784,6 +837,7 @@ export async function loadCompleteSessionsFromHostStore(
       nonResumableIds: new Set(),
       botSessionNames: new Map(),
       searchFilesBySid: new Map(),
+      problems: [],
     }
   }
 
@@ -1143,6 +1197,7 @@ export async function loadCompleteSessionsFromHostStore(
     nonResumableIds,
     botSessionNames,
     searchFilesBySid,
+    problems: Array.isArray(payload.problems) ? payload.problems : [],
   }
 }
 

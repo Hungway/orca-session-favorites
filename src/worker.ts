@@ -3,7 +3,9 @@ import { fileURLToPath } from 'node:url'
 import type { OrcaWorkerApi } from 'orca/worker'
 import {
   loadCompleteSessionsFromHostStore,
+  preferCompleteStore,
   readFullTranscriptFromHostStore,
+  type HostStoreLoadResult,
   type TranscriptFileRef,
 } from './session-store.ts'
 import {
@@ -110,6 +112,7 @@ export default function activate(orca: OrcaWorkerApi) {
   let tokenCache: StoredTokenCache = { version: 3, hostAgents: {} }
   let hostSearchFiles = new Map<string, Map<string, TranscriptFileRef[]>>()
   let hostStoreLoadedOk = new Set<string>()
+  const lastCompleteStore = new Map<string, { result: HostStoreLoadResult; at: number }>()
   let tokenScanInFlight: Promise<void> | null = null
   let tokenScanPending = false
   let tokenScanning = false
@@ -378,7 +381,7 @@ export default function activate(orca: OrcaWorkerApi) {
           perHostLive,
           perHostIndexCounts,
           perHostInstalled,
-          perHostStore,
+          perHostStoreRead,
           localHistoryRes,
         ] = await Promise.all([
           Promise.all(hosts.map((h) => fetchAutomationExcludedIds(h))),
@@ -394,6 +397,18 @@ export default function activate(orca: OrcaWorkerApi) {
             ? orca.host.call('agent.listSessions', { limit: 200 }).catch(() => null)
             : Promise.resolve(null),
         ])
+
+        const perHostStore = perHostStoreRead.map((read, i) => {
+          const key = hosts[i]?.key ?? ''
+          const { result, complete, reason: gap } = preferCompleteStore(read, lastCompleteStore.get(key))
+          if (complete) lastCompleteStore.set(key, { result, at: Date.now() })
+          if (gap) {
+            orca.log(
+              `[${reason}] incomplete list from ${hosts[i]?.label}: ${gap}; ${result === read ? 'nothing complete to fall back on' : 'keeping the last complete one'}`,
+            )
+          }
+          return result
+        })
 
         // Combine all structural Bot & automation exclusions and non-resumable IDs across hosts
         const nextExcludedSessions = new Set<string>()

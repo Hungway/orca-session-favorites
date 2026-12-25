@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { isExcludedSessionSource, mergeCompleteAndCliSessions } from '../src/model.ts'
-import { PY_LIST_SESSIONS_SCRIPT } from '../src/session-store.ts'
+import { PY_LIST_SESSIONS_SCRIPT, preferCompleteStore, type HostStoreLoadResult } from '../src/session-store.ts'
 import type { SessionRecord } from '../src/types.ts'
 
 // Fictional Orca data dir: two Bots, one group, plus every background source the plugin must keep hiding.
@@ -264,5 +264,66 @@ describe('allowedBotSessionIds', () => {
     const kept = mergeCompleteAndCliSessions([botChat], [], [], new Map(), new Set(), exW, allowed)
     assert.equal(kept.length, 1)
     assert.equal(kept[0].botName, '示例 Bot 甲')
+  })
+})
+
+describe('A read that misses part of Orca\'s records', () => {
+  it('says which part it could not open', () => {
+    assert.deepEqual(payload.problems, [])
+    const broken = mkdtempSync(join(tmpdir(), 'orca-broken-'))
+    try {
+      cpSync(dir, broken, { recursive: true })
+      const profiles = join(broken, 'profiles')
+      for (const p of readdirSync(profiles)) writeFileSync(join(profiles, p, 'profile-state.db'), 'not a database, not a database')
+      const out = JSON.parse(execFileSync('python3', ['-c', PY_LIST_SESSIONS_SCRIPT, broken]).toString())
+      assert.equal(out.ok, true)
+      assert.match(out.problems.join(), /^bots: DatabaseError/)
+      assert.deepEqual(out.botSessions, {})
+    } finally {
+      rmSync(broken, { recursive: true, force: true })
+    }
+  })
+
+  it('still reads a database Orca has closed (write-ahead log on, no -wal or -shm file)', () => {
+    const closed = mkdtempSync(join(tmpdir(), 'orca-closed-'))
+    try {
+      cpSync(dir, closed, { recursive: true })
+      const toWal = [
+        'import sqlite3, sys, glob, os',
+        'for p in glob.glob(sys.argv[1] + "/profiles/*/profile-state.db"):',
+        '    c = sqlite3.connect(p); c.execute("PRAGMA journal_mode=WAL"); c.close()',
+        '    for x in ("-wal", "-shm"):',
+        '        if os.path.exists(p + x): os.remove(p + x)',
+      ].join('\n')
+      execFileSync('python3', ['-c', toWal, closed])
+      const out = JSON.parse(execFileSync('python3', ['-c', PY_LIST_SESSIONS_SCRIPT, closed]).toString())
+      assert.deepEqual(out.problems, [])
+      assert.deepEqual(out.botSessions, payload.botSessions)
+      assert.ok(Object.keys(out.botSessions).length > 0)
+    } finally {
+      rmSync(closed, { recursive: true, force: true })
+    }
+  })
+
+  it('is replaced by the last complete read, but not for ever', () => {
+    const store = (bots: string[], problems: string[] = [], ok = true): HostStoreLoadResult => ({
+      ok, sessions: [], nativeIdToParent: new Map(), excludedSessionIds: new Set(), excludedWorkspaceIds: new Set(),
+      nonResumableIds: new Set(), botSessionNames: new Map(bots.map((b) => [b, b])), searchFilesBySid: new Map(), problems,
+    })
+    const good = store(['main-alpha'])
+    const last = { result: good, at: 1_000 }
+    assert.deepEqual(preferCompleteStore(good, undefined, 1_000), { result: good, complete: true, reason: null })
+    const busy = store([], ['bots: OperationalError: database is locked'])
+    assert.equal(preferCompleteStore(busy, last, 60_000).result, good)
+    assert.equal(preferCompleteStore(busy, last, 60_000).complete, false)
+    assert.equal(preferCompleteStore(busy, last, 1_000_000).result, busy)
+    assert.equal(preferCompleteStore(busy, undefined).result, busy)
+    // All Bots gone at once without an error is just as suspicious.
+    assert.equal(preferCompleteStore(store([]), last, 60_000).result, good)
+    // A remote host that is simply offline stays offline.
+    const offline = store([], [], false)
+    assert.deepEqual(preferCompleteStore(offline, last, 60_000), { result: offline, complete: false, reason: null })
+    // A host without Bots is complete as it is.
+    assert.equal(preferCompleteStore(store([]), { result: store([]), at: 1 }, 2).complete, true)
   })
 })
