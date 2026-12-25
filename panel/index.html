@@ -1852,7 +1852,7 @@
             const parts =
               entries.length > 0
                 ? entries
-                : [['unknown:', [usage.nonCachedInputTokens, usage.cacheWriteTokens, usage.cacheReadTokens, usage.outputTokens]]]
+                : [['unnamed:', [usage.nonCachedInputTokens, usage.cacheWriteTokens, usage.cacheReadTokens, usage.outputTokens]]]
             for (const [familyId, t] of parts) {
               const acc = usagesByFamily.get(familyId) || [0, 0, 0, 0]
               for (let i = 0; i < 4; i++) acc[i] += t[i] || 0
@@ -1913,7 +1913,7 @@
 
         function renderModelRow(row) {
           const family = state.statsModelFamilies[row.familyId] || {}
-          const label = family.label || '未识别：（记录无模型名）'
+          const label = family.label || '未记录模型'
           const rawByHost = family.rawByHost || {}
           const rawNames = new Set()
           for (const [hostKey, names] of Object.entries(rawByHost)) {

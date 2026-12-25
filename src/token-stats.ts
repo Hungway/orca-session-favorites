@@ -1,4 +1,4 @@
-import { classifyModel } from './model-family.ts'
+import { classifyModel, unnamedModelFamily } from './model-family.ts'
 import { isGroupHistorySession } from './model.ts'
 import {
   resolveLocalOrcaDataDir,
@@ -24,7 +24,7 @@ import {
   type StoredCreditBucket,
 } from './workbuddy-credits.ts'
 
-export const TOKEN_PARSER_VERSION = 4
+export const TOKEN_PARSER_VERSION = 5
 
 export const STATS_SUPPORTED_AGENTS = [
   'claude',
@@ -131,20 +131,49 @@ function sanitizeNumbers(raw: unknown): StoredTokenNumbers | null {
   return nums
 }
 
+const AGENT_LABELS: Record<string, string> = {
+  claude: 'Claude',
+  codex: 'Codex',
+  dsh: 'DSH',
+  antigravity: 'Antigravity',
+  codebuddy: 'CodeBuddy',
+}
+
+/** Raw name of the most used model of one host-agent entry: largest family first, then its largest raw name. */
+function dominantModel(entry: StoredHostAgentCache | undefined): string {
+  const byFamily = new Map<string, { total: number; byRaw: Map<string, number> }>()
+  for (const nums of [...Object.values(entry?.bySession ?? {}), entry?.unlisted]) {
+    for (const [raw, t] of Object.entries(nums?.m ?? {})) {
+      if (!raw) continue
+      const tokens = t[0] + t[1] + t[2] + t[3]
+      const id = classifyModel(raw).id
+      const fam = byFamily.get(id) ?? { total: 0, byRaw: new Map<string, number>() }
+      fam.total += tokens
+      fam.byRaw.set(raw, (fam.byRaw.get(raw) ?? 0) + tokens)
+      byFamily.set(id, fam)
+    }
+  }
+  const top = [...byFamily.values()].sort((a, b) => b.total - a.total)[0]
+  return top ? [...top.byRaw.entries()].sort((a, b) => b[1] - a[1])[0][0] : ''
+}
+
 /**
  * Adds one stored entry to a per-family breakdown and records the family's raw names.
- * Tokens the entry does not attribute to a model go to the "记录无模型名" family, so the
- * breakdown always adds up to the entry's own totals.
+ * Tokens the entry does not attribute to a model go to `fallbackModel`, or to the agent's
+ * "（未记录模型）" row without one, so the breakdown always adds up to the entry's own totals.
  */
 function addModelBreakdown(
   target: Record<string, ModelTokenNumbers>,
   nums: StoredTokenNumbers,
   families: Record<string, ModelFamilyInfo>,
   hostKey: string,
+  agent: string,
+  fallbackModel: string,
 ): void {
   const rest: ModelTokenNumbers = [nums.nci, nums.cw, nums.cr, nums.out]
   const add = (raw: string, t: ModelTokenNumbers) => {
-    const fam = classifyModel(raw)
+    const name = raw || fallbackModel
+    const fam = name ? classifyModel(name) : unnamedModelFamily(AGENT_LABELS[agent] ?? agent)
     const acc = (target[fam.id] ??= [0, 0, 0, 0])
     for (let i = 0; i < 4; i++) acc[i] += t[i]
     const info = (families[fam.id] ??= { label: fam.label, recognized: fam.recognized, rawByHost: {} })
@@ -259,6 +288,13 @@ export function buildTokenStatsSnapshot(
   const forwardedByHostAgent: Record<string, ForwardedUsageEntry> = {}
   const creditsByScope: Record<string, StoredCreditBucket[]> = {}
 
+  // Antigravity leaves the model out of its context-compaction records. The scan already took the
+  // model from the same conversation where it could; the rest goes to the host's most used model.
+  const fallbackModels: Record<string, string> = {}
+  for (const key of Object.keys(cache.hostAgents)) {
+    if (key.endsWith('::antigravity')) fallbackModels[key] = dominantModel(cache.hostAgents[key])
+  }
+
   const scannedHosts = new Set<string>()
   for (const [key, entry] of Object.entries(cache.hostAgents)) {
     const sep = key.lastIndexOf('::')
@@ -276,7 +312,7 @@ export function buildTokenStatsSnapshot(
     }
     if (entry.unlisted) {
       const byModel: Record<string, ModelTokenNumbers> = {}
-      addModelBreakdown(byModel, entry.unlisted, modelFamilies, hostKey)
+      addModelBreakdown(byModel, entry.unlisted, modelFamilies, hostKey, agent, fallbackModels[key] ?? '')
       unlistedByHostAgent[key] = {
         hostKey,
         agent,
@@ -302,7 +338,7 @@ export function buildTokenStatsSnapshot(
       const nums = ha?.bySession[s.favoriteId]
       if (!nums) continue
       byAgent[agent] = numbersToTokenUsage(nums)
-      addModelBreakdown(byModel, nums, modelFamilies, s.hostKey)
+      addModelBreakdown(byModel, nums, modelFamilies, s.hostKey, agent, fallbackModels[`${s.hostKey}::${agent}`] ?? '')
       nci += nums.nci
       cw += nums.cw
       cr += nums.cr
@@ -1423,6 +1459,27 @@ for ag in SUPPORTED_AGENTS:
                 global_vals[k] = vals
             else:
                 global_vals[k] = merge_vals(global_vals[k], vals)
+
+    # Antigravity leaves the model out of context-compaction records. Take it from the closest named
+    # record before it in the same conversation, or after it when there is none before.
+    if ag == "antigravity":
+        inferred = {}
+        for _om, _ct, _mt, _rp, _ow, items in parsed_files:
+            waiting = []
+            last_model = ""
+            for k in items:
+                model = global_vals[k][4]
+                if model:
+                    last_model = model
+                    for w in waiting:
+                        inferred.setdefault(w, model)
+                    waiting = []
+                elif last_model:
+                    inferred.setdefault(k, last_model)
+                else:
+                    waiting.append(k)
+        for k, model in inferred.items():
+            global_vals[k] = global_vals[k][:4] + (model, global_vals[k][5])
 
     forwarded = [0, 0, 0, 0]
     forwarded_owners = set()

@@ -34,7 +34,9 @@ describe('model family merging', () => {
     assert.equal(label('gpt-6-luna'), 'GPT Luna')
     assert.equal(label('gpt-6.2-sol'), 'GPT Sol')
     assert.equal(label('gpt-6.3-astra'), 'GPT Astra')
-    assert.equal(label('gpt-5.5'), 'GPT（标准）')
+    assert.equal(label('gpt-5.5'), 'GPT 5.5')
+    assert.equal(label('gpt-5.5-high'), 'GPT 5.5')
+    assert.notEqual(classifyModel('gpt-5.5').id, classifyModel('gpt-5.4').id)
     for (const raw of ['claude-opus-5-5', 'opus-5-6', 'claude-opus-5-5-low', 'custom-local:claude-opus-5-5', 'claude-opus-5-6[1m]']) {
       assert.equal(label(raw), 'Claude Opus', raw)
     }
@@ -48,15 +50,9 @@ describe('model family merging', () => {
     assert.equal(label('gemini-4-neon-medium'), 'Gemini Neon')
     assert.equal(label('gemini-4-hydrogen-tiered-high'), 'Gemini Hydrogen')
     assert.equal(label('gemini-4-carbon-low'), 'Gemini Carbon')
-    assert.equal(label('qwen4-max'), 'Qwen Max')
-    assert.equal(label('qwen3.8-max-preview'), 'Qwen Max')
-    assert.equal(label('MiniMax-M3'), label('minimax-m4'))
-    assert.equal(label('minimax-m3.1-flash'), 'MiniMax Flash')
-    assert.equal(label('kimi-k3'), 'Kimi（标准）')
-    assert.equal(label('kimi-k3.1-pro'), 'Kimi Pro')
   })
 
-  it('treats every DeepSeek name as one model and keeps Hunyuan separate', () => {
+  it('merges every tier of DeepSeek, MiniMax, Hunyuan, Kimi, Qwen and GLM into one model each', () => {
     for (const raw of [
       'deepseek-flash',
       'deepseek-v4-pro-0813',
@@ -68,16 +64,25 @@ describe('model family merging', () => {
     ]) {
       assert.deepEqual(classifyModel(raw), { id: 'deepseek', label: 'DeepSeek', recognized: true }, raw)
     }
-    for (const raw of ['hy4flash-free', 'hy4-flash-free', 'hy4flash', 'hy4-flash']) assert.equal(label(raw), '混元 Flash', raw)
-    assert.equal(label('hy3'), '混元（标准）')
-    assert.equal(label('hy4std'), '混元（标准）')
+    const merged = {
+      混元: ['hy4flash-free', 'hy4-flash-free', 'hy4flash', 'hy4-flash', 'hy3', 'hy4std'],
+      MiniMax: ['MiniMax-M3', 'minimax-m4', 'minimax-m3.1-flash'],
+      Kimi: ['kimi-k3', 'kimi-k3.1-pro'],
+      Qwen: ['qwen4-max', 'qwen3.8-max-preview'],
+      GLM: ['glm-5', 'glm-5-air'],
+    }
+    for (const [family, names] of Object.entries(merged)) {
+      for (const raw of names) assert.equal(label(raw), family, raw)
+      assert.equal(new Set(names.map((raw) => classifyModel(raw).id)).size, 1, family)
+    }
   })
 
   it('lists unknown names separately under their raw name instead of guessing', () => {
-    for (const raw of ['codex-auto-review', 'default', 'claude-next', 'hybrid-model', 'my-sol']) {
+    for (const raw of ['default', 'claude-next', 'hybrid-model', 'my-sol']) {
       assert.deepEqual(classifyModel(raw), { id: `unknown:${raw}`, label: `未识别：${raw}`, recognized: false })
     }
-    assert.equal(label(''), '未识别：（记录无模型名）')
+    assert.equal(label(''), '未记录模型')
+    assert.equal(label('codex-auto-review'), 'Codex 自动审查')
     assert.notEqual(classifyModel('foo').id, classifyModel('bar').id)
   })
 })
@@ -259,8 +264,8 @@ describe('per-model scan', () => {
     assert.equal(snap.forwardedByHostAgent['local::dsh'].totalTokens, 5100)
     assert.equal(snap.forwardedByHostAgent['local::codex'], undefined)
     assert.deepEqual(byLabel('dsh'), { '未识别：default': 10, DeepSeek: 1010 + 55 + 330 + 1001 + 1001 + 44 })
-    assert.deepEqual(byLabel('codebuddy'), { DeepSeek: 520, '混元 Flash': 620, 'Claude Opus': 720 })
-    assert.deepEqual(byLabel('antigravity'), { 'Gemini Neon': 11, '未识别：（记录无模型名）': 22 })
+    assert.deepEqual(byLabel('codebuddy'), { DeepSeek: 520, 混元: 620, 'Claude Opus': 720 })
+    assert.deepEqual(byLabel('antigravity'), { 'Gemini Neon': 33 })
     assert.deepEqual(snap.modelFamilies['claude:opus'].rawByHost.local.sort(), ['claude-opus-5-5', 'claude-opus-5-6'])
 
     const credits = snap.workbuddyCredits.local
@@ -350,6 +355,60 @@ describe('per-model scan', () => {
       },
     })
     const snap = buildTokenStatsSnapshot([], cache, { scanning: false, updatedAt: 1 })
-    assert.deepEqual(snap.unlistedByHostAgent['local::codex'].byModel, { 'gpt:sol': [60, 0, 50, 4], 'unknown:': [40, 0, 0, 6] })
+    assert.deepEqual(snap.unlistedByHostAgent['local::codex'].byModel, { 'gpt:sol': [60, 0, 50, 4], 'unnamed:codex': [40, 0, 0, 6] })
+    assert.equal(snap.modelFamilies['unnamed:codex'].label, 'Codex（未记录模型）')
+  })
+
+  it('gives Antigravity records without a model the model of the same conversation', async () => {
+    const root = join(dir, 'agy-same')
+    const rec = (response_id: string, model: string | null, input_tokens: number) => ({
+      type: model ? 'PLANNER_RESPONSE' : 'CHECKPOINT', response_id, input_tokens, output_tokens: 0, ...(model ? { model } : {}),
+    })
+    const write = (id: string, rows: unknown[]) => {
+      mkdirSync(join(root, id), { recursive: true })
+      writeFileSync(join(root, id, 'transcript_full.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n')
+    }
+    // The host's most used model is Neon, but each gap follows its own conversation
+    write('big', [rec('b1', 'gemini-4-neon-high', 10_000)])
+    write('switched', [
+      rec('s0', null, 1),
+      rec('s1', 'gemini-4-carbon-low', 100),
+      rec('s2', null, 2),
+      rec('s3', 'gemini-4-hydrogen-medium', 200),
+      rec('s4', null, 4),
+    ])
+    // No named record in this conversation: the host's most used model takes it
+    write('nameless', [rec('n1', null, 8)])
+    const res = await scanHostTokenStats(HOST, [], new Map(), {}, { useDefaultRoots: false, scanRoots: { antigravity: [root] } })
+    assert.equal(res.ok, true, res.error)
+    const snap = buildTokenStatsSnapshot([], { version: 3, hostAgents: res.hostAgents }, { scanning: false, updatedAt: 1 })
+    const entry = snap.unlistedByHostAgent['local::antigravity']
+    assert.deepEqual(entry.byModel, {
+      'gemini:neon': [10_008, 0, 0, 0],
+      'gemini:carbon': [103, 0, 0, 0],
+      'gemini:hydrogen': [204, 0, 0, 0],
+    })
+    assert.equal(entry.usage.totalTokens, 10_315)
+  })
+
+  it('picks the Antigravity fallback per host by merged model, and keeps a named row without any model', () => {
+    const entry = (m: Record<string, number[]>, total: number) => ({
+      fp: 'x', bySession: {}, unlisted: { nci: total, cw: 0, cr: 0, out: 0, m }, unlistedFileCount: 1,
+    })
+    const cache = parseStoredTokenCache({
+      version: 3,
+      hostAgents: {
+        // Neon wins as a family although no single Neon name is the largest
+        'local::antigravity': entry(
+          { 'gemini-4-hydrogen-low': [50, 0, 0, 0], 'gemini-4-neon-high': [40, 0, 0, 0], 'gemini-4-neon-medium': [30, 0, 0, 0], '': [5, 0, 0, 0] },
+          125,
+        ),
+        'env:remote-1::antigravity': entry({ '': [7, 0, 0, 0] }, 7),
+      },
+    })
+    const snap = buildTokenStatsSnapshot([], cache, { scanning: false, updatedAt: 1 })
+    assert.deepEqual(snap.unlistedByHostAgent['local::antigravity'].byModel, { 'gemini:hydrogen': [50, 0, 0, 0], 'gemini:neon': [75, 0, 0, 0] })
+    assert.deepEqual(snap.unlistedByHostAgent['env:remote-1::antigravity'].byModel, { 'unnamed:antigravity': [7, 0, 0, 0] })
+    assert.equal(snap.modelFamilies['unnamed:antigravity'].label, 'Antigravity（未记录模型）')
   })
 })

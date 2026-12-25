@@ -648,21 +648,21 @@ describe('panel tabs and token stats view', () => {
       [...listEl.innerHTML.matchAll(/data-stats-model="([^"]*)"[\s\S]*?总计：([\d,]+) tokens/g)].map(
         (m) => [m[1], Number(m[2].replaceAll(',', ''))] as const,
       )
-    // The codex unlisted bucket (100M) has no model data, so it lands in the unrecognized row
+    // The codex unlisted bucket (100M) has no model data, so it lands in the row without a model
     assert.deepEqual(rows(), [
       ['gpt:sol', 161_500_000],
-      ['unknown:', 100_000_000],
+      ['unnamed:', 100_000_000],
       ['claude:opus', 50_500_000],
       ['gpt:luna', 44_000_000],
     ])
     assert.equal(rows().reduce((a, r) => a + r[1], 0), 356_000_000)
-    assert.match(listEl.innerHTML, /未识别：（记录无模型名）/)
+    assert.match(listEl.innerHTML, /未记录模型/)
     assert.match(listEl.innerHTML, /包含：gpt-5\.6-sol、gpt-6-sol/)
     assert.deepEqual(titles(listEl.innerHTML), [], 'the model view lists no sessions')
     assert.doesNotMatch(listEl.innerHTML, /data-toggle-stats-group/)
 
     await listEl.fire('click', target({ 'data-stats-sort': 'asc' }))
-    assert.deepEqual(rows().map((r) => r[0]), ['gpt:luna', 'claude:opus', 'unknown:', 'gpt:sol'])
+    assert.deepEqual(rows().map((r) => r[0]), ['gpt:luna', 'claude:opus', 'unnamed:', 'gpt:sol'])
 
     await els.get('serverBar')!.fire('click', target({ 'data-host': 'env:remote-1' }))
     assert.deepEqual(rows(), [['claude:opus', 50_500_000]])
