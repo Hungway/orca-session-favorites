@@ -524,7 +524,7 @@ describe('panel tabs and token stats view', () => {
       listEl.innerHTML,
       /<span class="stats-total num" title="总计：356,000,000 tokens[^"]*">0\.36 B<\/span>/,
     )
-    assert.match(listEl.innerHTML, /3 个历史会话 \+ 其他/)
+    assert.match(listEl.innerHTML, />3 个历史会话</)
     // Output = 2M + 0.1M + 1M + 0.5M = 3.6M -> below 0.01 B -> "3.60 M"
     assert.match(listEl.innerHTML, />3\.60 M</)
 

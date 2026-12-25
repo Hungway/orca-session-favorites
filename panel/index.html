@@ -2531,12 +2531,9 @@
             const u = combineUsageObjects(grandUsageParts)
             const tips = u ? buildUsageTooltips(u) : null
 
-            const hasUnlisted = unlistedMap.size > 0
             const coverageText = state.statsScanning
               ? '统计中…'
-              : hasUnlisted
-                ? withDataSessions.length + ' 个历史会话 + 其他'
-                : withDataSessions.length + ' 个会话'
+              : withDataSessions.length + ' 个历史会话'
 
             const summaryHtml =
               '<section class="stats-summary" aria-label="Token 用量合计">' +
