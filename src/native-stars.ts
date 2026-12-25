@@ -357,7 +357,7 @@ function installStars(
 }
 
 /** Inline copy of normalizeHostKeyFromWorkspaceHostId for the window side. */
-function hostKeyInWindow(id: string): string {
+export function hostKeyInWindow(id: string): string {
   if (!id || id === 'local') return 'local'
   if (id.indexOf('runtime:') === 0) return 'env:' + id.slice(8)
   return id

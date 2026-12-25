@@ -27,6 +27,8 @@ const fixtureSessions: Array<{
   { id: 'side-alpha', ws: BOT_A_WS, name: '示例侧聊', extra: { instructionsKey: 'k1' } },
   { id: 'main-beta', ws: BOT_B_WS, name: '示例主聊天 Beta', extra: { instructionsKey: 'k2' } },
   { id: 'bot-group-member-g1', ws: BOT_A_WS, name: '示例群聊' },
+  { id: 'bot-group-member-g1-other', ws: BOT_B_WS, name: '示例群聊' },
+  { id: 'former-thread-member', ws: BOT_B_WS, name: '示例历史标签' },
   { id: 'group-thread-member', ws: GROUP_WS, name: '示例群聊话题' },
   { id: 'look-1', ws: BOT_A_WS, name: 'Look around' },
   { id: 'look-old', ws: BOT_B_WS, name: 'Look around', prompt: 'Look around: find what is waiting on your owner. Check items.' },
@@ -108,8 +110,11 @@ before(() => {
     id: 'g1',
     name: '示例群',
     folderWorkspaceId: 'ws-group-team',
-    members: [{ botId: 'b1', sessionId: 'bot-group-member-g1' }],
-    threads: [{ members: [{ botId: 'b2', sessionId: 'group-thread-member' }] }],
+    members: [
+      { botId: 'b1', sessionId: 'bot-group-member-g1' },
+      { botId: 'b2', sessionId: 'bot-group-member-g1-other' },
+    ],
+    threads: [{ id: 't1', title: '示例历史标签', members: [], formerSessionIds: ['group-thread-member', 'former-thread-member'] }],
   }
   sqlite(
     join(dir, 'orchestration.db'),
@@ -151,7 +156,9 @@ describe('Bot session classification from Orca bookkeeping', () => {
     const parentIds = new Set(payload.parents.map((p: any) => p.orcaSessionId))
     for (const id of [
       'bot-group-member-g1',
+      'bot-group-member-g1-other',
       'group-thread-member',
+      'former-thread-member',
       'look-1',
       'look-old',
       'tidy-1',
@@ -164,6 +171,20 @@ describe('Bot session classification from Orca bookkeeping', () => {
       assert.ok(payload.excludedSessionIds.includes(id), `${id} must be excluded`)
       assert.equal(payload.botSessions[id], undefined)
     }
+  })
+
+  it('collects current and former members under exactly one room and one closed label', () => {
+    const [room, thread] = payload.groupRooms
+    assert.equal(payload.groupRooms.length, 2)
+    assert.equal(room.title, '示例群')
+    assert.equal(room.threadId, null)
+    assert.equal(room.candidates.length, 2)
+    assert.ok(room.aliases.includes('native-bot-group-member-g1-other'))
+    assert.equal(thread.groupId, room.groupId)
+    assert.equal(thread.title, '示例历史标签')
+    assert.equal(thread.threadId, 't1')
+    assert.ok(thread.aliases.includes('native-former-thread-member'))
+    assert.ok(!room.aliases.includes('native-former-thread-member'))
   })
 
   it('leaves ordinary project sessions untouched, including workers in project worktrees', () => {

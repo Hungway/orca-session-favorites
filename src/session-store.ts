@@ -9,6 +9,7 @@ import {
   deduplicateCompleteSessions,
   isExcludedSessionSource,
   resolveDesktopWorkspaceId,
+  groupHistorySessionId,
 } from './model.ts'
 import type {
   HostInfo,
@@ -85,6 +86,7 @@ chain_map = {}
 excluded_workspaces = set()
 excluded_session_ids = set()
 bot_sessions = {}
+group_members = {}
 
 LOOK_AROUND_MARK = "Look around: find what is waiting on your owner"
 TIDY_UP_MARK = "Tidy-up: tidy your memory"
@@ -100,6 +102,8 @@ def load_bot_context(base_dir):
         "group_ws": set(),    # group chat folder workspaces
         "main_chats": set(),  # each bot's current main chat
         "group_sids": set(),  # every group member session, current and former
+        "rooms": [],
+        "bot_names": {},
         "look_tidy": set(),   # Look around and Tidy-up runs Orca tracks
         "auto_runs": set(),   # automation run sessions
         "workers": set(),     # orchestration worker sessions
@@ -123,6 +127,8 @@ def load_bot_context(base_dir):
                         bname = b.get("name") if isinstance(b.get("name"), str) else ""
                         if isinstance(fw, str) and fw and bname.strip():
                             ctx["ws_to_bot"]["folder:" + fw] = bname.strip()
+                        if isinstance(b.get("id"), str) and bname.strip():
+                            ctx["bot_names"][b["id"]] = bname.strip()
                         if isinstance(b.get("chatSessionId"), str) and b["chatSessionId"]:
                             ctx["main_chats"].add(b["chatSessionId"])
                 try:
@@ -147,15 +153,25 @@ def load_bot_context(base_dir):
                     fw = g.get("folderWorkspaceId")
                     if isinstance(fw, str) and fw:
                         ctx["group_ws"].add("folder:" + fw)
-                    member_lists = [g.get("members") or []] + [(t or {}).get("members") or [] for t in (g.get("threads") or [])]
-                    for members in member_lists:
-                        for m in members:
-                            v = (m or {}).get("sessionId")
-                            if isinstance(v, str) and v:
-                                ctx["group_sids"].add(v)
-                    for v in g.get("formerSessionIds") or []:
-                        if isinstance(v, str) and v:
-                            ctx["group_sids"].add(v)
+                    for room in [g] + (g.get("threads") or []):
+                        members = {
+                            m["sessionId"]: ctx["bot_names"].get(m.get("botId"))
+                            for m in (room.get("members") or [])
+                            if isinstance(m, dict) and isinstance(m.get("sessionId"), str)
+                        }
+                        for sid in room.get("formerSessionIds") or []:
+                            if isinstance(sid, str) and sid:
+                                members.setdefault(sid, None)
+                        ctx["group_sids"].update(members)
+                        if g.get("id") and room.get("id"):
+                            ctx["rooms"].append({
+                                "groupId": g["id"],
+                                "threadId": None if room is g else room["id"],
+                                "title": g.get("name") if room is g else (room.get("title") or "新标签"),
+                                "groupName": g.get("name"),
+                                "workspaceId": "folder:" + fw if isinstance(fw, str) and fw else None,
+                                "members": members,
+                            })
             except Exception:
                 pass
             try:
@@ -272,6 +288,21 @@ if os.path.exists(domain_db):
                 latest_native = (adopted.strip() if isinstance(adopted, str) and adopted.strip() else (chain_ids[-1] if chain_ids else None))
 
                 if is_bot_or_auto or (not bot_name and ws_id and ws_id in excluded_workspaces):
+                    if sid in bot_ctx["group_sids"]:
+                        ut, mc = turn_stats.get(sid, (0, 0))
+                        last_turn = r.get("lastTurn") or {}
+                        reply = last_turn.get("reply") or last_turn.get("prompt") or ""
+                        group_members[sid] = {
+                            "orcaSessionId": sid,
+                            "agent": (r.get("provider") or "agent").lower(),
+                            "createdAt": r.get("createdAt"),
+                            "updatedAt": r.get("updatedAt"),
+                            "resumableSessionId": latest_native,
+                            "chainIds": chain_ids,
+                            "messageCount": mc,
+                            "turnCount": ut,
+                            "snippet": reply[:160] if isinstance(reply, str) else "",
+                        }
                     excluded_session_ids.add(sid)
                     if latest_native:
                         excluded_session_ids.add(latest_native)
@@ -418,6 +449,27 @@ if os.path.exists(search_db):
     except Exception:
         pass
 
+group_rooms = []
+search_by_id = {row["sessionId"]: row for row in reversed(search_rows)}
+for room in bot_ctx["rooms"]:
+    members = room.pop("members")
+    candidates = []
+    aliases = set(members)
+    for sid, bot_name in members.items():
+        record = group_members.get(sid)
+        if not record:
+            continue
+        ids = [sid, record["resumableSessionId"]] + record["chainIds"]
+        aliases.update(cid for cid in ids if cid)
+        index_rows = [search_by_id[cid] for cid in ids if cid in search_by_id]
+        index_rows = [row for row in index_rows if row["messageCount"] > 0]
+        if not index_rows and record["messageCount"] <= 0:
+            continue
+        latest = max(index_rows, key=lambda row: (row["updatedAt"] or ""), default=None)
+        candidates.append({**record, "botName": bot_name, "indexRow": latest})
+    if candidates:
+        group_rooms.append({**room, "candidates": candidates, "aliases": sorted(aliases)})
+
 print(json.dumps({
     "ok": True,
     "parents": list(parents.values()),
@@ -426,6 +478,7 @@ print(json.dumps({
     "excludedWorkspaces": list(excluded_workspaces),
     "excludedSessionIds": list(excluded_session_ids),
     "botSessions": bot_sessions,
+    "groupRooms": group_rooms,
 }, ensure_ascii=False))
 `
 
@@ -688,6 +741,15 @@ export async function loadCompleteSessionsFromHostStore(
     excludedWorkspaces?: string[]
     excludedSessionIds?: string[]
     botSessions?: Record<string, string>
+    groupRooms?: Array<{
+      groupId: string
+      threadId: string | null
+      title: string
+      groupName: string
+      workspaceId: string | null
+      aliases: string[]
+      candidates: Array<RawParentEntry & { indexRow: RawSearchEntry | null }>
+    }>
   }
   try {
     payload = JSON.parse(run.stdout)
@@ -995,6 +1057,44 @@ export async function loadCompleteSessionsFromHostStore(
   }
 
   const sessions = deduplicateCompleteSessions([...kept.values()])
+  // Orca's history card is backed by one member, but Resume resolves it to the whole room.
+  // Persist the room identity so a representative change never moves or duplicates a favorite.
+  for (const room of payload.groupRooms ?? []) {
+    const modifiedAt = (member: (typeof room.candidates)[number]) =>
+      parseTimestampMs(member.indexRow?.updatedAt) || parseTimestampMs(member.updatedAt)
+    const member = [...room.candidates].sort((a, b) =>
+      Number(Boolean(b.indexRow)) - Number(Boolean(a.indexRow)) || modifiedAt(b) - modifiedAt(a),
+    )[0]
+    if (!member) continue
+    const indexed = member.indexRow
+    const sessionId = groupHistorySessionId(room.groupId, room.threadId)
+    sessions.push({
+      favoriteId: buildFavoriteId(host.key, 'group', sessionId),
+      hostKey: host.key,
+      hostLabel: host.label,
+      envSelector: host.envSelector,
+      sessionId,
+      orcaSessionId: member.orcaSessionId,
+      resumableSessionId: indexed?.sessionId ?? member.resumableSessionId,
+      chainIds: room.aliases,
+      terminalId: null,
+      sourceKind: 'history',
+      agent: indexed?.agent ?? member.agent,
+      title: cleanTitle(room.title, '群聊'),
+      workspaceId: room.workspaceId,
+      workspaceName: room.threadId ? room.groupName : null,
+      botName: member.botName ?? null,
+      cwd: null,
+      branch: null,
+      snippet: cleanSnippet(indexed?.snippet || member.snippet),
+      state: 'history',
+      running: false,
+      messageCount: indexed?.messageCount ?? member.messageCount,
+      turnCount: indexed?.turnCount ?? member.turnCount,
+      createdAt: parseTimestampMs(indexed?.createdAt) || parseTimestampMs(member.createdAt) || null,
+      updatedAt: modifiedAt(member),
+    })
+  }
   const byFinalKey = new Map<string, SessionRecord>()
   for (const session of sessions) {
     byFinalKey.set(session.favoriteId, session)

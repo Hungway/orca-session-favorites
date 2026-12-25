@@ -5,6 +5,7 @@ import {
   cleanSnippet,
   cleanTitle,
   isExcludedSessionSource,
+  isGroupHistorySession,
   matchTerminalHandle,
   normalizeHosts,
   resolveDesktopWorkspaceId,
@@ -266,6 +267,7 @@ export async function searchSessionsOnHost(
   excludedSessionIds?: ReadonlySet<string>,
   excludedWorkspaceIds?: ReadonlySet<string>,
   botSessionNames?: ReadonlyMap<string, string>,
+  nativeIdToParent?: ReadonlyMap<string, SessionRecord>,
 ): Promise<{ sessions: SessionRecord[]; error?: string }> {
   const trimmed = query.trim()
   if (!trimmed) return { sessions: [] }
@@ -321,6 +323,12 @@ export async function searchSessionsOnHost(
     const wsId = matchedWorkspace?.id ?? hit.structuredSession?.workspaceId ?? null
     const title = cleanTitle(hit.title, `${agent} 会话`)
     const snippet = cleanSnippet(hit.evidence?.snippet)
+    const parent = (structuredId && nativeIdToParent?.get(`${host.key}::${structuredId}`)) ||
+      nativeIdToParent?.get(`${host.key}::${hit.sessionId}`)
+    if (parent && isGroupHistorySession(parent.sessionId)) {
+      sessions.push({ ...parent, snippet: snippet ?? parent.snippet })
+      continue
+    }
     const msgCount = typeof hit.messageCount === 'number' ? hit.messageCount : null
     if (
       isExcludedSessionSource({

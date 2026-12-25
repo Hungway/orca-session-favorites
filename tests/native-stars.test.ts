@@ -16,7 +16,7 @@ import {
   STAR_CLASS,
   type StarPayload,
 } from '../src/native-stars.ts'
-import { buildFavoriteId } from '../src/model.ts'
+import { buildFavoriteId, groupHistorySessionId } from '../src/model.ts'
 import type { FavoriteItem, SessionRecord } from '../src/types.ts'
 
 function rec(o: Partial<SessionRecord> & { sessionId: string }): SessionRecord {
@@ -100,6 +100,22 @@ describe('star index: card ids map to the right plugin entry', () => {
 
   it('lists favourites by index', () => {
     assert.deepEqual(payload.fav.map((i) => payload.ids[i]), [B.favoriteId])
+  })
+
+  it('keeps the favorite on the group card when Orca chooses a different representative', () => {
+    const sessionId = groupHistorySessionId('demo-group', 'demo-label')
+    const room = rec({
+      sessionId,
+      favoriteId: buildFavoriteId('local', 'group', sessionId),
+      orcaSessionId: 'bot-group-member-demo-current',
+      chainIds: ['bot-group-member-demo-current', 'bot-group-member-demo-former'],
+    })
+    const saved = fav({ ...room, orcaSessionId: 'bot-group-member-demo-former' })
+    const p = buildStarIndex({ history: [room], live: [], favorites: [saved] })
+    assert.equal(p.ids.length, 1)
+    assert.equal(resolveCardIndex(p, 'local', ['bot-group-member-demo-current']), 0)
+    assert.equal(resolveCardIndex(p, 'local', ['bot-group-member-demo-former']), 0)
+    assert.deepEqual(p.fav, [0])
   })
 
   it('never guesses when one id belongs to two entries', () => {

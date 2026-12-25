@@ -7,6 +7,14 @@ import type {
   WorkspaceSnapshot,
 } from './types.ts'
 
+export function groupHistorySessionId(groupId: string, threadId: string | null): string {
+  return `bot-group-room:${encodeURIComponent(groupId)}:${encodeURIComponent(threadId ?? '')}`
+}
+
+export function isGroupHistorySession(sessionId: string): boolean {
+  return sessionId.startsWith('bot-group-room:')
+}
+
 export function buildFavoriteId(hostKey: string, agent: string, sessionId: string): string {
   return `${hostKey}::${agent.toLowerCase()}::${sessionId}`
 }
@@ -176,7 +184,10 @@ export function isExcludedSessionSource(params: {
   const oid = (params.orcaSessionId ?? '').trim()
   const wsId = (params.workspaceId ?? '').trim()
 
-  if (sid.startsWith('bot-group-member-') || oid.startsWith('bot-group-member-')) {
+  if (
+    sid.startsWith('bot-group-member-') || oid.startsWith('bot-group-member-') ||
+    sid.startsWith('bot-group-thread-') || oid.startsWith('bot-group-thread-')
+  ) {
     return true
   }
   const allowedBot = Boolean(
@@ -622,6 +633,7 @@ export function syncFavoritesWithLiveSessions(
     }
     return {
       ...fav,
+      agent: isGroupHistorySession(fav.sessionId) ? live.agent : fav.agent,
       hostLabel: live.hostLabel || fav.hostLabel,
       orcaSessionId: live.orcaSessionId ?? fav.orcaSessionId,
       resumableSessionId: resolved.resumableSessionId,
@@ -814,6 +826,7 @@ export function mergeCompleteAndCliSessions(
 
   // 1. Seed with complete conversations matching the default history scope (Orca sessions + multi-turn standalone CLI sessions)
   for (const s of completeSessions) {
+    if (isGroupHistorySession(s.sessionId)) continue
     if (
       isExcludedSessionSource({
         sessionId: s.sessionId,
@@ -953,7 +966,11 @@ export function mergeCompleteAndCliSessions(
     }
   }
 
-  return deduplicateCompleteSessions([...byKey.values()])
+  // A room's stable identity is independent of the representative member's ID and provider.
+  return [
+    ...deduplicateCompleteSessions([...byKey.values()]),
+    ...completeSessions.filter((s) => isGroupHistorySession(s.sessionId)),
+  ].sort((a, b) => b.updatedAt - a.updatedAt)
 }
 
 /**

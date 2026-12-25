@@ -88,6 +88,11 @@ class MockElement {
   querySelector(selector: string): MockElement | null {
     return this.querySelectorAll(selector)[0] ?? null
   }
+
+  closest(selector: string): MockElement | null {
+    if (matchesSingleSelector(this, selector)) return this
+    return this.parentElement?.closest(selector) ?? null
+  }
 }
 
 class MockHTMLInputElement extends MockElement {
@@ -118,6 +123,13 @@ function matchesSingleSelector(el: MockElement, sel: string): boolean {
   const s = sel.trim()
   if (s === 'button') return el.tagName === 'BUTTON'
   if (s === 'input') return el.tagName === 'INPUT'
+  if (s === '.ai-vault-session-row') return el.hasAttribute('data-mock-history-row')
+  if (s === '[data-testid="ai-vault-session-metadata"]') {
+    return el.getAttribute('data-testid') === 'ai-vault-session-metadata'
+  }
+  if (s === 'button[data-testid="ai-vault-session-resume"]:enabled') {
+    return el.getAttribute('data-testid') === 'ai-vault-session-resume' && !el.hasAttribute('disabled')
+  }
   if (s === 'button[data-activity-item-id]') {
     return el.tagName === 'BUTTON' && el.hasAttribute('data-activity-item-id')
   }
@@ -323,6 +335,18 @@ function createMockOrcaDom(opts: {
 
   return {
     runScript,
+    addNativeCard(sessionId: string, executionHostId = 'local') {
+      const row = panel.appendChild(new MockElement('div', { 'data-mock-history-row': '' }))
+      const meta = row.appendChild(new MockElement('div', { 'data-testid': 'ai-vault-session-metadata' }))
+      Object.assign(meta, {
+        __reactFiber$fixture: {
+          memoizedProps: {
+            session: { id: sessionId, agent: 'claude', sessionId, executionHostId },
+          },
+        },
+      })
+      return row.appendChild(new MockElement('button', { 'data-testid': 'ai-vault-session-resume' }))
+    },
     getState: () => ({
       activeTab,
       currentHost,
@@ -411,6 +435,23 @@ describe('history jump host matching & renderer automation', () => {
     assert.equal(st.currentScope, '全部')
     assert.equal(st.searchValue, 'Remote deploy audit')
     assert.equal(st.menuOpen, false)
+  })
+
+  it('opens only the exact native session on the requested host', async () => {
+    const dom = createMockOrcaDom()
+    const wrongId = dom.addNativeCard('other-demo-id')
+    const wrongHost = dom.addNativeCard('demo-id', 'runtime:demo')
+    const target = dom.addNativeCard('demo-id')
+    const res = await dom.runScript(buildHistoryJumpRendererScript({
+      title: '同名的示例会话',
+      hostKey: 'local',
+      openNative: true,
+      sessionIds: ['demo-id'],
+    }))
+    assert.equal(res.opened, true)
+    assert.deepEqual(target.events, ['click'])
+    assert.deepEqual(wrongId.events, [])
+    assert.deepEqual(wrongHost.events, [])
   })
 
   it('restores Favorites tab and fails silently when remote host is unavailable in dropdown', async () => {

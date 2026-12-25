@@ -170,6 +170,9 @@ export interface HistoryJumpRequest {
   hostKey: string
   hostLabel?: string | null
   envSelector?: string | null
+  openNative?: boolean
+  sessionIds?: string[]
+  waitForVault?: boolean
 }
 
 export interface HistoryJumpResult {
@@ -178,4 +181,5 @@ export interface HistoryJumpResult {
   message?: string
   hostSwitched?: boolean
   scopeSwitched?: boolean
+  opened?: boolean
 }

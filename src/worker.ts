@@ -17,6 +17,7 @@ import {
   filterAndRankSearchResults,
   isBotSessionPath,
   isExcludedSessionSource,
+  isGroupHistorySession,
   mergeCompleteAndCliSessions,
   normalizeHostKeyFromWorkspaceHostId,
   parseStoredFavorites,
@@ -38,6 +39,7 @@ import {
   readAgentTranscriptViaCli,
   searchSessionsOnHost,
 } from './orca-cli.ts'
+import { toPanelSession } from './panel-session.ts'
 import type {
   FavoriteItem,
   HandoffRequest,
@@ -131,34 +133,6 @@ export default function activate(orca: OrcaWorkerApi) {
       })
       orca.panels.post('panel.ping', { nonce })
     })
-  }
-
-  function toPanelSession(s: SessionRecord): SessionRecord {
-    return {
-      favoriteId: s.favoriteId,
-      hostKey: s.hostKey,
-      hostLabel: s.hostLabel,
-      envSelector: s.envSelector,
-      sessionId: s.sessionId,
-      orcaSessionId: s.orcaSessionId,
-      resumableSessionId: s.resumableSessionId ?? null,
-      terminalId: s.terminalId,
-      sourceKind: s.sourceKind,
-      agent: s.agent,
-      title: s.title,
-      workspaceId: s.workspaceId,
-      workspaceName: s.workspaceName,
-      botName: s.botName ?? null,
-      cwd: s.cwd,
-      branch: s.branch,
-      snippet: s.snippet && s.snippet.length > 100 ? `${s.snippet.slice(0, 100)}…` : s.snippet,
-      state: s.state,
-      running: s.running,
-      messageCount: s.messageCount,
-      turnCount: s.turnCount ?? null,
-      createdAt: s.createdAt ?? null,
-      updatedAt: s.updatedAt,
-    }
   }
 
   function currentSnapshot(): PanelStateSnapshot {
@@ -757,6 +731,7 @@ export default function activate(orca: OrcaWorkerApi) {
         excludedSessionIds,
         excludedWorkspaceIds,
         botSessionNames,
+        nativeIdToParent,
       )
     const perHost = await Promise.all(
       targetHosts.map((h) => Promise.all(queries.map((q) => searchHost(h, q)))),
@@ -784,6 +759,7 @@ export default function activate(orca: OrcaWorkerApi) {
     const fromHistory = historySessions.filter((s) => targetKeys.has(s.hostKey))
     const candidates = [...collapseSearchHits(rawHits, nativeIdToParent), ...fromHistory].filter(
       (s) =>
+        isGroupHistorySession(s.sessionId) ||
         !isExcludedSessionSource({
           sessionId: s.sessionId,
           orcaSessionId: s.orcaSessionId,
@@ -798,7 +774,7 @@ export default function activate(orca: OrcaWorkerApi) {
     const out: SearchSessionsResponse = {
       query,
       hostKey,
-      results: merged,
+      results: merged.map(toPanelSession),
       error: merged.length === 0 ? firstErr : null,
     }
     return out
@@ -872,12 +848,48 @@ export default function activate(orca: OrcaWorkerApi) {
     // Always guarantee exact title is written to system clipboard even if the sandboxed panel iframe blocks clipboard APIs
     await writeSystemClipboard(title)
 
-    const res = await jumpToOrcaAgentHistory({
+    const favoriteId = typeof input?.favoriteId === 'string' ? input.favoriteId : ''
+    const knownSession = historySessions.find((s) => s.favoriteId === favoriteId && s.hostKey === hostKey) ??
+      liveSessions.find((s) => s.favoriteId === favoriteId && s.hostKey === hostKey)
+    const requestedSessionId = typeof input?.sessionId === 'string' ? input.sessionId : ''
+    const group = isGroupHistorySession(knownSession?.sessionId ?? requestedSessionId)
+    const sessionIds = [...new Set([
+      knownSession?.orcaSessionId,
+      knownSession?.resumableSessionId,
+      ...((group && knownSession?.chainIds) || []),
+      input?.orcaSessionId,
+      input?.resumableSessionId,
+      group ? null : requestedSessionId,
+    ].filter((id): id is string => typeof id === 'string' && id.length > 0))]
+    const target = {
       title,
       hostKey,
       hostLabel,
       envSelector,
-    })
+      sessionIds,
+      openNative: group,
+    }
+    let res = await jumpToOrcaAgentHistory(target)
+    if (res.reason === 'bot-page' && orca.host.has('workspace.open')) {
+      // Bot and group workspaces have their own sidebar. Enter the desired project workspace,
+      // or a project on the same host when the session belongs to a Bot or a group.
+      const projects = workspaces.filter((w) =>
+        !isBotSessionPath(w.path, null) &&
+        !excludedWorkspaceIds.has(w.id) &&
+        workspaceHostMatchesHostKey(w.hostId, hostKey),
+      )
+      const workspaceId = knownSession?.workspaceId ?? input?.workspaceId
+      const workspace = projects.find((w) => w.id === workspaceId) ??
+        projects.find((w) => w.id === activeWorkspaceId) ??
+        projects[0] ??
+        workspaces.find((w) => w.kind === 'worktree' && !excludedWorkspaceIds.has(w.id))
+      if (workspace) {
+        const opened = await orca.host.call('workspace.open', { workspaceId: workspace.id }).catch(() => null)
+        if (opened?.opened) {
+          res = await jumpToOrcaAgentHistory({ ...target, openNative: true, waitForVault: true })
+        }
+      }
+    }
     if (!res.ok) {
       orca.log(`[jump-history] fallback to copy-only (${hostKey}): ${res.reason || 'unknown'}`)
     }

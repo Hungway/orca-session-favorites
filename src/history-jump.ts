@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
+import { cardSessionOf, hostKeyInWindow, META_SELECTOR } from './native-stars.ts'
 import type { HistoryJumpRequest, HistoryJumpResult } from './types.ts'
 
 export function writeSystemClipboard(text: string): Promise<boolean> {
@@ -97,6 +98,7 @@ export function matchesHistoryHostLabel(
  * 2. Switch the host dropdown to the target server when needed
  * 3. Switch scope to "全部" ("All")
  * 4. Fill the exact title into the search input using React-compatible native setter + input event
+ * 5. When requested, invoke the native Resume action on the card matching the session identity
  *
  * If any step cannot locate its expected control or confirm state change, it restores the
  * previous right-sidebar tab and returns `{ ok: false, reason }` without throwing.
@@ -107,10 +109,15 @@ export function buildHistoryJumpRendererScript(target: HistoryJumpRequest): stri
     hostKey: target.hostKey || 'local',
     hostLabel: target.hostLabel || '',
     envSelector: target.envSelector || '',
+    openNative: target.openNative === true,
+    sessionIds: target.sessionIds ?? [],
+    waitForVault: target.waitForVault === true,
   }
 
   return `(async () => {
   const TARGET = ${JSON.stringify(payload)};
+  const cardSessionOf = ${cardSessionOf.toString()};
+  const hostKeyOf = ${hostKeyInWindow.toString()};
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const isVisible = (el) => {
     if (!el || typeof el.getBoundingClientRect !== 'function') return false;
@@ -201,7 +208,14 @@ export function buildHistoryJumpRendererScript(target: HistoryJumpRequest): stri
       }) || null;
     };
 
-    const vaultTab = findVaultTab();
+    let vaultTab = TARGET.waitForVault ? await waitFor(findVaultTab, 1200) : findVaultTab();
+    const overflow = document.querySelector('button[data-activity-overflow-trigger]');
+    if (!vaultTab && overflow && isVisible(overflow)) {
+      overflow.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      vaultTab = await waitFor(() =>
+        document.querySelector('[role="menuitem"][data-activity-item-id="vault"]'), 350);
+      if (!vaultTab) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    }
     if (!vaultTab) {
       // Bot pages have their own sidebar tabs (ids start with "bot-") and no session history tab.
       const onBotPage = [...document.querySelectorAll('button[data-activity-item-id]')].some(
@@ -357,6 +371,28 @@ export function buildHistoryJumpRendererScript(target: HistoryJumpRequest): stri
 
     await sleep(60);
     if (searchInput.value !== TARGET.title) return fail('input-value-not-applied');
+
+    if (TARGET.openNative) {
+      if (TARGET.sessionIds.length === 0) return { ok: true, hostSwitched, scopeSwitched };
+      const ids = new Set(TARGET.sessionIds);
+      const findNativeAction = () => {
+        for (const meta of document.querySelectorAll(${JSON.stringify(META_SELECTOR)})) {
+          const session = cardSessionOf(meta);
+          if (!session || hostKeyOf(session.hostId) !== TARGET.hostKey ||
+            (!ids.has(session.structuredId) && !ids.has(session.sessionId))) continue;
+          const row = meta.closest('.ai-vault-session-row');
+          const action = row?.querySelector(
+            'button[data-testid="ai-vault-session-resume"]:enabled',
+          ) ?? row?.querySelector('button[data-testid="ai-vault-session-jump-original-pane"]:enabled');
+          if (action && isVisible(action)) return action;
+        }
+        return null;
+      };
+      const action = await waitFor(findNativeAction, 3500);
+      if (!action) return { ok: true, hostSwitched, scopeSwitched };
+      action.click();
+      return { ok: true, hostSwitched, scopeSwitched, opened: true };
+    }
 
     return { ok: true, hostSwitched, scopeSwitched };
   } catch (err) {
@@ -585,6 +621,7 @@ export function jumpToOrcaAgentHistory(target: HistoryJumpRequest): Promise<Hist
             ok: true,
             hostSwitched: result.hostSwitched,
             scopeSwitched: result.scopeSwitched,
+            ...(result.opened === true ? { opened: true } : {}),
           }
         }
         return {

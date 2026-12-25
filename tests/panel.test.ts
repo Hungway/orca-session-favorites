@@ -197,6 +197,11 @@ describe('panel card actions', () => {
     assert.deepEqual(playJump, titleJump)
     assert.deepEqual(titleJump[0].params, {
       title: fixtureFavorite.title,
+      favoriteId: fixtureFavorite.id,
+      sessionId: fixtureFavorite.sessionId,
+      orcaSessionId: null,
+      resumableSessionId: null,
+      workspaceId: null,
       hostKey: 'local',
       hostLabel: '本机',
       envSelector: null,

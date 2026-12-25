@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { buildFavoriteId, filterAndRankSearchResults, splitSearchTerms } from '../src/model.ts'
+import { toPanelSession } from '../src/panel-session.ts'
 import type { SessionRecord } from '../src/types.ts'
 
 function rec(sessionId: string, title: string, o: Partial<SessionRecord> = {}): SessionRecord {
@@ -76,4 +77,20 @@ describe('multi-word search results', () => {
     const out = filterAndRankSearchResults([bodyOnly, letter], '旅行2031', body)
     assert.deepEqual(out.map((s) => s.sessionId), ['letter', 'body'])
   })
+})
+
+it('keeps broad numeric and mixed-language search results valid for the Orca JSON bridge', () => {
+  const rows = Array.from({ length: 200 }, (_, i) => rec(
+    `demo-${i}`,
+    i < 100 ? '旅行2031 GPT \u201c计划\u201d' : '1042 周报',
+    { chainIds: i % 2 ? undefined : ['internal-alias'], turnCount: undefined },
+  ))
+  for (const query of ['2031', '１０４２', 'GPT 旅行２０３１']) {
+    const results = filterAndRankSearchResults(rows, query, new Map()).map(toPanelSession)
+    const response = { query, hostKey: 'all', results, error: null }
+    assert.equal(results.length, 100)
+    // A strict JSON validator rejects explicit undefined even though JSON.stringify drops it.
+    assert.deepEqual(JSON.parse(JSON.stringify(response)), response)
+    assert.ok(results.every((s) => s.turnCount === null && !Object.hasOwn(s, 'chainIds')))
+  }
 })

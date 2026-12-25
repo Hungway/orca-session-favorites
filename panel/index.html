@@ -1292,11 +1292,18 @@
           try {
             const res = await window.orca.plugin.request('sessions.jumpHistory', {
               title,
+              favoriteId: entry.favoriteId,
+              sessionId: entry.item.sessionId,
+              orcaSessionId: entry.item.orcaSessionId || null,
+              resumableSessionId: entry.item.resumableSessionId || null,
+              workspaceId: entry.item.workspaceId || null,
               hostKey: entry.item.hostKey || 'local',
               hostLabel: entry.item.hostLabel || '',
               envSelector: entry.item.envSelector || null,
             })
-            if (res && res.ok) {
+            if (res?.opened) {
+              showToast('已打开 Orca 会话')
+            } else if (res && res.ok) {
               showToast('已复制并跳转到智能体会话历史')
             } else {
               showToast((res && res.message) || '已复制，未能自动跳转')
@@ -1626,6 +1633,12 @@
                 '</span>',
             )
           }
+          const groupRoom = item.sessionId?.startsWith('bot-group-room:')
+          if (groupRoom) {
+            tags.push('<span class="tag">' +
+              (item.workspaceName ? '群聊标签 · ' + escapeHtml(item.workspaceName) : '群聊') +
+              '</span>')
+          }
           if (item.botName) {
             // Bot chats live in the Bot's own folder workspace, so the Bot name replaces the workspace tag.
             tags.push(
@@ -1637,7 +1650,7 @@
                 escapeHtml(item.botName) +
                 '</span></span>',
             )
-          } else if (item.workspaceName) {
+          } else if (item.workspaceName && !groupRoom) {
             tags.push(
               '<span class="tag" title="' +
                 escapeHtml(item.cwd || item.workspaceName) +
