@@ -207,6 +207,41 @@ export interface SessionTokenStatsEntry {
   usage: TokenUsage | null
   /** Per-agent breakdown when a session spans multiple agents (e.g. Bot group rooms) */
   byAgent?: Record<string, TokenUsage>
+  /** Per-model breakdown keyed by model family id; adds up exactly to `usage` */
+  byModel?: Record<string, ModelTokenNumbers>
+}
+
+/** [non-cached input, cache write, cache read, output] */
+export type ModelTokenNumbers = [number, number, number, number]
+
+export interface ModelFamilyInfo {
+  label: string
+  recognized: boolean
+  /** Raw model names merged into this family, per host */
+  rawByHost: Record<string, string[]>
+}
+
+export interface WorkBuddyCreditRow {
+  label: string
+  credits: number
+  calls: number
+  usage: TokenUsage
+  /** Tokens per 1000 credits, or null without any charge */
+  per1000: { input: number; cache: number; output: number; total: number } | null
+}
+
+export interface WorkBuddyCreditSummary {
+  /** Credits actually charged, as reported per request */
+  credits: number
+  paidCalls: number
+  paidUsage: TokenUsage
+  per1000: WorkBuddyCreditRow['per1000']
+  freeCalls: number
+  freeUsage: TokenUsage
+  /** WorkBuddy requests whose transcript has no charge field */
+  unrecordedCalls: number
+  unrecordedUsage: TokenUsage
+  rows: WorkBuddyCreditRow[]
 }
 
 export interface AgentUnlistedStatsEntry {
@@ -215,12 +250,18 @@ export interface AgentUnlistedStatsEntry {
   usage: TokenUsage
   /** Number of unlisted transcript files contributing non-zero tokens */
   fileCount: number
+  /** Per-model breakdown keyed by model family id; adds up exactly to `usage` */
+  byModel?: Record<string, ModelTokenNumbers>
 }
 
 export interface TokenStatsSnapshot {
   bySessionId: Record<string, SessionTokenStatsEntry>
   /** Unlisted host-wide usage (workers, automations, archived, probes, etc.) keyed by `${hostKey}::${agent}` */
   unlistedByHostAgent: Record<string, AgentUnlistedStatsEntry>
+  /** Families referenced by any `byModel` */
+  modelFamilies: Record<string, ModelFamilyInfo>
+  /** WorkBuddy credit conversion keyed by host key, plus 'all' */
+  workbuddyCredits: Record<string, WorkBuddyCreditSummary>
   scanning: boolean
   hostErrors?: Record<string, string>
   updatedAt: number

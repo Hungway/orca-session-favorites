@@ -1,3 +1,4 @@
+import { classifyModel } from './model-family.ts'
 import { isGroupHistorySession } from './model.ts'
 import {
   resolveLocalOrcaDataDir,
@@ -8,13 +9,21 @@ import {
 import type {
   AgentUnlistedStatsEntry,
   HostInfo,
+  ModelFamilyInfo,
+  ModelTokenNumbers,
   SessionRecord,
   SessionTokenStatsEntry,
   TokenStatsSnapshot,
   TokenUsage,
+  WorkBuddyCreditSummary,
 } from './types.ts'
+import {
+  sanitizeCreditBuckets,
+  summarizeWorkBuddyCredits,
+  type StoredCreditBucket,
+} from './workbuddy-credits.ts'
 
-export const TOKEN_PARSER_VERSION = 2
+export const TOKEN_PARSER_VERSION = 3
 
 export const STATS_SUPPORTED_AGENTS = [
   'claude',
@@ -39,6 +48,8 @@ export interface StoredTokenNumbers {
   cr: number
   /** Output tokens */
   out: number
+  /** Same tokens split by raw model name ('' = the record names no model) */
+  m?: Record<string, ModelTokenNumbers>
 }
 
 export interface StoredHostAgentCache {
@@ -50,10 +61,12 @@ export interface StoredHostAgentCache {
   unlisted: StoredTokenNumbers | null
   /** Count of unlisted files contributing non-zero tokens */
   unlistedFileCount: number
+  /** WorkBuddy requests of this agent, aggregated by model, channel, time band and charge kind */
+  credits?: StoredCreditBucket[]
 }
 
 export interface StoredTokenCache {
-  version: 2
+  version: 3
   /** Keyed by `${hostKey}::${agent}` */
   hostAgents: Record<string, StoredHostAgentCache>
 }
@@ -96,7 +109,44 @@ function sanitizeNumbers(raw: unknown): StoredTokenNumbers | null {
   const cr = sanitizeCount(r.cr)
   const out = sanitizeCount(r.out)
   if (!(nci || cw || cr || out)) return null
-  return { nci, cw, cr, out }
+  const nums: StoredTokenNumbers = { nci, cw, cr, out }
+  if (r.m && typeof r.m === 'object') {
+    const m: Record<string, ModelTokenNumbers> = {}
+    for (const [raw, v] of Object.entries(r.m as Record<string, unknown>)) {
+      if (!Array.isArray(v)) continue
+      const t: ModelTokenNumbers = [sanitizeCount(v[0]), sanitizeCount(v[1]), sanitizeCount(v[2]), sanitizeCount(v[3])]
+      if (t.some((x) => x > 0)) m[raw] = t
+    }
+    if (Object.keys(m).length > 0) nums.m = m
+  }
+  return nums
+}
+
+/**
+ * Adds one stored entry to a per-family breakdown and records the family's raw names.
+ * Tokens the entry does not attribute to a model go to the "记录无模型名" family, so the
+ * breakdown always adds up to the entry's own totals.
+ */
+function addModelBreakdown(
+  target: Record<string, ModelTokenNumbers>,
+  nums: StoredTokenNumbers,
+  families: Record<string, ModelFamilyInfo>,
+  hostKey: string,
+): void {
+  const rest: ModelTokenNumbers = [nums.nci, nums.cw, nums.cr, nums.out]
+  const add = (raw: string, t: ModelTokenNumbers) => {
+    const fam = classifyModel(raw)
+    const acc = (target[fam.id] ??= [0, 0, 0, 0])
+    for (let i = 0; i < 4; i++) acc[i] += t[i]
+    const info = (families[fam.id] ??= { label: fam.label, recognized: fam.recognized, rawByHost: {} })
+    const names = (info.rawByHost[hostKey] ??= [])
+    if (raw && !names.includes(raw)) names.push(raw)
+  }
+  for (const [raw, t] of Object.entries(nums.m ?? {})) {
+    add(raw, t)
+    for (let i = 0; i < 4; i++) rest[i] = Math.max(0, rest[i] - t[i])
+  }
+  if (rest.some((x) => x > 0)) add('', rest)
 }
 
 /**
@@ -146,11 +196,11 @@ export function numbersToTokenUsage(nums: StoredTokenNumbers): TokenUsage {
 export function parseStoredTokenCache(raw: unknown): StoredTokenCache {
   const hostAgents: Record<string, StoredHostAgentCache> = {}
   if (!raw || typeof raw !== 'object') {
-    return { version: 2, hostAgents }
+    return { version: 3, hostAgents }
   }
   const obj = raw as Record<string, unknown>
-  if (obj.version !== 2 || !obj.hostAgents || typeof obj.hostAgents !== 'object') {
-    return { version: 2, hostAgents }
+  if (obj.version !== 3 || !obj.hostAgents || typeof obj.hostAgents !== 'object') {
+    return { version: 3, hostAgents }
   }
   for (const [key, val] of Object.entries(obj.hostAgents as Record<string, unknown>)) {
     if (!key || !val || typeof val !== 'object') continue
@@ -173,9 +223,10 @@ export function parseStoredTokenCache(raw: unknown): StoredTokenCache {
       bySession,
       unlisted,
       unlistedFileCount: unlisted ? sanitizeCount(e.unlistedFileCount) : 0,
+      credits: sanitizeCreditBuckets(e.credits),
     }
   }
-  return { version: 2, hostAgents }
+  return { version: 3, hostAgents }
 }
 
 /**
@@ -193,6 +244,8 @@ export function buildTokenStatsSnapshot(
 ): TokenStatsSnapshot {
   const bySessionId: Record<string, SessionTokenStatsEntry> = {}
   const unlistedByHostAgent: Record<string, AgentUnlistedStatsEntry> = {}
+  const modelFamilies: Record<string, ModelFamilyInfo> = {}
+  const creditsByScope: Record<string, StoredCreditBucket[]> = {}
 
   const scannedHosts = new Set<string>()
   for (const [key, entry] of Object.entries(cache.hostAgents)) {
@@ -202,12 +255,19 @@ export function buildTokenStatsSnapshot(
     const agent = key.slice(sep + 2).toLowerCase()
     if (isStatsExcludedAgent(agent)) continue
     scannedHosts.add(hostKey)
+    if (entry.credits?.length) {
+      ;(creditsByScope.all ??= []).push(...entry.credits)
+      ;(creditsByScope[hostKey] ??= []).push(...entry.credits)
+    }
     if (entry.unlisted) {
+      const byModel: Record<string, ModelTokenNumbers> = {}
+      addModelBreakdown(byModel, entry.unlisted, modelFamilies, hostKey)
       unlistedByHostAgent[key] = {
         hostKey,
         agent,
         usage: numbersToTokenUsage(entry.unlisted),
         fileCount: entry.unlistedFileCount,
+        byModel,
       }
     }
   }
@@ -215,6 +275,7 @@ export function buildTokenStatsSnapshot(
   for (const s of historySessions) {
     if (isStatsExcludedAgent(s.agent)) continue
     const byAgent: Record<string, TokenUsage> = {}
+    const byModel: Record<string, ModelTokenNumbers> = {}
     let nci = 0
     let cw = 0
     let cr = 0
@@ -226,6 +287,7 @@ export function buildTokenStatsSnapshot(
       const nums = ha?.bySession[s.favoriteId]
       if (!nums) continue
       byAgent[agent] = numbersToTokenUsage(nums)
+      addModelBreakdown(byModel, nums, modelFamilies, s.hostKey)
       nci += nums.nci
       cw += nums.cw
       cr += nums.cr
@@ -244,6 +306,7 @@ export function buildTokenStatsSnapshot(
           outputTokens: out,
         }),
         byAgent,
+        byModel,
       }
     } else if (!opts.scanning || scannedHosts.has(s.hostKey)) {
       bySessionId[s.favoriteId] = {
@@ -254,9 +317,17 @@ export function buildTokenStatsSnapshot(
     }
   }
 
+  const workbuddyCredits: Record<string, WorkBuddyCreditSummary> = {}
+  for (const [scope, buckets] of Object.entries(creditsByScope)) {
+    const summary = summarizeWorkBuddyCredits(buckets, numbersToTokenUsage)
+    if (summary) workbuddyCredits[scope] = summary
+  }
+
   return {
     bySessionId,
     unlistedByHostAgent,
+    modelFamilies,
+    workbuddyCredits,
     scanning: opts.scanning,
     hostErrors: { ...(opts.hostErrors ?? {}) },
     updatedAt: opts.updatedAt,
@@ -649,17 +720,54 @@ def parse_iso_ms(raw):
     except Exception:
         return 0
 
+# Item values are (nci, cw, cr, out, model, aux). aux is None, ("wb", channel, credit or None, time_ms)
+# for WorkBuddy requests, or ("cxcli", time_ms) for DSH turns run through the local Codex CLI.
+def merge_vals(prev, vals):
+    aux = prev[5] or vals[5]
+    if prev[5] and vals[5] and aux[0] == "wb":
+        known = [c for c in (prev[5][2], vals[5][2]) if c is not None]
+        aux = ("wb", aux[1], max(known) if known else None, aux[3])
+    return (
+        max(prev[0], vals[0]),
+        max(prev[1], vals[1]),
+        max(prev[2], vals[2]),
+        max(prev[3], vals[3]),
+        prev[4] or vals[4],
+        aux,
+    )
+
 def merge_max(store, key, vals):
     prev = store.get(key)
-    if prev is None:
-        store[key] = vals
-    else:
-        store[key] = (
-            max(prev[0], vals[0]),
-            max(prev[1], vals[1]),
-            max(prev[2], vals[2]),
-            max(prev[3], vals[3]),
-        )
+    store[key] = vals if prev is None else merge_vals(prev, vals)
+
+def as_model(raw):
+    return raw.strip() if isinstance(raw, str) else ""
+
+def as_credit(raw):
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or raw < 0:
+        return None
+    return float(raw)
+
+def as_time_ms(raw):
+    return int(raw) if isinstance(raw, (int, float)) and raw > 0 else 0
+
+# DSH reaches WorkBuddy through region providers or a smart router. The router's own model id is a
+# route name, so the region comes from the model that answered: "-sg" is the paid international one,
+# and the plain id is free only on the international gateway.
+def dsh_workbuddy_channel(provider, route_model, model, credit):
+    if provider == "workbuddy":
+        return "cn"
+    if provider == "workbuddy-global" or model.endswith("-sg") or route_model == "deepseek-v4.1-flash-free":
+        return "global"
+    if route_model == "deepseek-v4.1-flash-auto" and not credit:
+        return "global"
+    return "cn"
+
+def credit_band(model, time_ms):
+    if "deepseek" not in model.lower() or time_ms <= 0:
+        return ""
+    hour = (time_ms // 3600000 + 8) % 24
+    return "peak" if 9 <= hour < 12 or 14 <= hour < 18 else "off"
 
 def get_orca_dirs():
     dirs = []
@@ -807,12 +915,13 @@ def parse_claude_file(fp, rp):
         key = m.get("id") or obj.get("requestId") or obj.get("uuid")
         if not key:
             key = ("cl_anon", rp, obj.get("timestamp"), nci, cw, cr, out)
-        merge_max(items, key, (nci, cw, cr, out))
+        merge_max(items, key, (nci, cw, cr, out, as_model(m.get("model")), None))
     return 0, items
 
 def parse_codex_file(fp, rp):
     header_ms = 0
     meta_sid = None
+    cur_model = ""
     has_last_tc = False
     tc_last_items = {}
     prev_tc_tot_tuple = None
@@ -842,6 +951,14 @@ def parse_codex_file(fp, rp):
                         header_ms = ts_ms
             continue
 
+        if b'"turn_context"' in line:
+            obj = loads_line(line)
+            if isinstance(obj, dict) and obj.get("type") == "turn_context":
+                pl = obj.get("payload")
+                if isinstance(pl, dict) and as_model(pl.get("model")):
+                    cur_model = as_model(pl.get("model"))
+                continue
+
         if b'"token_count"' not in line and b'"token_usage_record"' not in line:
             continue
         obj = loads_line(line)
@@ -851,6 +968,7 @@ def parse_codex_file(fp, rp):
         tu = None
         lu = None
         is_tc = False
+        model = cur_model
         if t == "event_msg":
             pl = obj.get("payload")
             if isinstance(pl, dict) and pl.get("type") == "token_count":
@@ -863,6 +981,7 @@ def parse_codex_file(fp, rp):
             pl = obj.get("payload")
             if isinstance(pl, dict) and isinstance(pl.get("thread_token_usage"), dict):
                 tu = pl["thread_token_usage"]
+                model = as_model(pl.get("model")) or cur_model
         if tu is None:
             continue
 
@@ -872,7 +991,7 @@ def parse_codex_file(fp, rp):
         out = max(0, int(tu.get("output_tokens") or 0))
         tot = max(0, int(tu.get("total_tokens") or (inp + out)))
         nci = max(0, inp - cr - cw)
-        vals = (nci, cw, cr, out)
+        vals = (nci, cw, cr, out, model, None)
         tot_tuple = (inp, cr, cw, out, tot)
 
         if is_tc:
@@ -887,12 +1006,13 @@ def parse_codex_file(fp, rp):
                     l_nci = max(0, l_inp - l_cr - l_cw)
                     if l_nci or l_cw or l_cr or l_out:
                         l_vals = (l_nci, l_cw, l_cr, l_out)
+                        l_item = l_vals + (model, None)
                         ts = obj.get("timestamp")
                         if isinstance(ts, str) and ts:
                             key = ("cx_tc", ts, tot_tuple, l_vals)
                         else:
                             key = ("cx_tc_fp", rp, tc_step_idx)
-                        merge_max(tc_last_items, key, l_vals)
+                        merge_max(tc_last_items, key, l_item)
                         tc_step_idx += 1
 
             if tc_prev_tot >= 0 and tot < tc_prev_tot and tc_peak is not None:
@@ -914,7 +1034,7 @@ def parse_codex_file(fp, rp):
         items = {}
         sid_key = meta_sid or rp
         for idx, (ptot, pvals) in enumerate(tc_cum_segs):
-            if any(pvals):
+            if any(pvals[:4]):
                 items[("cx_seg", sid_key, idx, ptot)] = pvals
         return header_ms, items
     if tur_peak is not None:
@@ -922,7 +1042,7 @@ def parse_codex_file(fp, rp):
         items = {}
         sid_key = meta_sid or rp
         for idx, (ptot, pvals) in enumerate(tur_cum_segs):
-            if any(pvals):
+            if any(pvals[:4]):
                 items[("cx_tur", sid_key, idx, ptot)] = pvals
         return header_ms, items
     return header_ms, {}
@@ -959,15 +1079,81 @@ def parse_dsh_file(fp, rp):
         out = max(0, int(u.get("outputTokens") or 0))
         if not (nci or cw or cr or out):
             continue
+        src = data
         if t == "assistant/message":
             msg = data.get("message")
+            src = (msg.get("source") if isinstance(msg, dict) else None) or {}
             mid = msg.get("id") if isinstance(msg, dict) else None
             key = ("msg", mid) if isinstance(mid, str) and mid else ("seq", obj.get("time"), obj.get("seq"), nci, cr, out)
         else:
             cid = data.get("compactionId")
             key = ("cmp", cid) if isinstance(cid, str) and cid else ("seq", obj.get("time"), obj.get("seq"), nci, cr, out)
-        merge_max(items, key, (nci, cw, cr, out))
+        provider = as_model(src.get("provider"))
+        route_model = as_model(src.get("model"))
+        replay = src.get("replayState")
+        resp = replay.get("response") if isinstance(replay, dict) else None
+        # The model named in the upstream response wins over the requested one, which may be a route alias
+        model = (as_model(resp.get("model")) if isinstance(resp, dict) else "") or route_model
+        aux = None
+        time_ms = as_time_ms(obj.get("time"))
+        if provider.startswith("workbuddy"):
+            credit = as_credit(u.get("workbuddyCredits"))
+            aux = ("wb", dsh_workbuddy_channel(provider, route_model, model, credit), credit, time_ms)
+        elif provider == "local-codex-cli" and model == "default":
+            aux = ("cxcli", time_ms)
+        merge_max(items, key, (nci, cw, cr, out, model, aux))
     return header_ms, items
+
+# DSH records turns run through the local Codex CLI as model "default". Codex logs the same turn
+# itself, so the model is taken from the Codex transcript whose cumulative usage grew by exactly
+# this turn's tokens at the same moment. Anything but one unambiguous model stays "default".
+def resolve_codex_cli_models(targets, codex_roots):
+    found = {}
+    if not targets:
+        return found
+    day = 86400000
+    lo = min(t[1] for t in targets) - 14 * day
+    hi = max(t[1] for t in targets) + day
+    seen = set()
+    for root in codex_roots:
+        for fp in discover_files_in_root("codex", root):
+            rp = os.path.realpath(fp)
+            if rp in seen:
+                continue
+            seen.add(rp)
+            m = re.search(r"(\d{4}-\d{2}-\d{2})T", os.path.basename(fp))
+            if m and not (lo <= parse_iso_ms(m.group(1) + "T00:00:00Z") <= hi):
+                continue
+            points = [(0, (0, 0, 0), "")]
+            model = ""
+            try:
+                for line in iter_lines_bytes(fp):
+                    if b'"turn_context"' not in line and b'"token_count"' not in line:
+                        continue
+                    obj = loads_line(line)
+                    pl = obj.get("payload") if isinstance(obj, dict) else None
+                    if not isinstance(pl, dict):
+                        continue
+                    if obj.get("type") == "turn_context":
+                        model = as_model(pl.get("model")) or model
+                    elif pl.get("type") == "token_count" and isinstance(pl.get("info"), dict):
+                        tu = pl["info"].get("total_token_usage")
+                        if isinstance(tu, dict):
+                            cum = tuple(int(tu.get(k) or 0) for k in ("input_tokens", "cached_input_tokens", "output_tokens"))
+                            if cum != points[-1][1]:
+                                points.append((parse_iso_ms(obj.get("timestamp")), cum, model))
+            except Exception:
+                continue
+            for key, time_ms, inp, cr, out in targets:
+                for j in range(1, len(points)):
+                    if abs(points[j][0] - time_ms) > 120000:
+                        continue
+                    end = points[j][1]
+                    for i in range(j):
+                        start = points[i][1]
+                        if (end[0] - start[0], end[1] - start[1], end[2] - start[2]) == (inp + cr, cr, out):
+                            found.setdefault(key, set()).update(p[2] for p in points[i + 1:j + 1])
+    return {k: next(iter(v)) for k, v in found.items() if len(v) == 1 and "" not in v}
 
 def parse_agy_file(fp, rp):
     items = {}
@@ -992,7 +1178,7 @@ def parse_agy_file(fp, rp):
             key = ("ts", str(obj.get("created_at")), obj.get("step_index"), obj.get("type"), nci, cr, out)
         else:
             key = ("fp", rp, obj.get("step_index"), obj.get("type"), nci, cr, out)
-        merge_max(items, key, (nci, cw, cr, out))
+        merge_max(items, key, (nci, cw, cr, out, as_model(obj.get("model")), None))
     return 0, items
 
 def parse_cb_file(fp, rp):
@@ -1050,7 +1236,16 @@ def parse_cb_file(fp, rp):
             key = ("step", pd.get("conversationRequestId"), pd.get("stepSeq"))
         else:
             key = ("id", obj.get("id") or (obj.get("timestamp"), nci, cr, out))
-        merge_max(items, key, (nci, cw, cr, out))
+        model = as_model(pd.get("model"))
+        aux = None
+        if isinstance(ru, dict):
+            calls = ru.get("model_calls")
+            if isinstance(calls, list) and calls and isinstance(calls[-1], dict):
+                model = as_model(calls[-1].get("model")) or model
+            # "custom..." models use the user's own endpoint and never spend WorkBuddy credits
+            if not as_model(pd.get("requestModelId")).startswith("custom"):
+                aux = ("wb", "codebuddy", as_credit(ru.get("credit")), as_time_ms(obj.get("timestamp")))
+        merge_max(items, key, (nci, cw, cr, out, model, aux))
     return header_ms, items
 
 PARSERS = {
@@ -1209,47 +1404,62 @@ for ag in SUPPORTED_AGENTS:
                 global_owner_rp[k] = rp
                 global_vals[k] = vals
             else:
-                prev = global_vals[k]
-                global_vals[k] = (
-                    max(prev[0], vals[0]),
-                    max(prev[1], vals[1]),
-                    max(prev[2], vals[2]),
-                    max(prev[3], vals[3]),
-                )
+                global_vals[k] = merge_vals(global_vals[k], vals)
+
+    if ag == "dsh":
+        targets = [
+            (k, v[5][1], v[0] + v[1], v[2], v[3])
+            for k, v in global_vals.items()
+            if v[5] and v[5][0] == "cxcli" and v[3] > 0
+        ]
+        codex_roots = default_roots_for_agent("codex", orca_dirs) if MANIFEST.get("useDefaultRoots", True) else []
+        codex_roots += [r for r in (custom_roots.get("codex") or []) if isinstance(r, str) and os.path.isdir(r)]
+        for k, model in resolve_codex_cli_models(targets, codex_roots).items():
+            global_vals[k] = global_vals[k][:4] + (model, None)
 
     by_session = {}
-    unlisted = [0, 0, 0, 0]
+    unlisted = {"t": [0, 0, 0, 0], "m": {}}
     unlisted_rps = set()
+    credit_buckets = {}
 
     for k, vals in global_vals.items():
         ow = global_owner[k]
         if ow == "__other__":
-            for i in range(4):
-                unlisted[i] += vals[i]
+            acc = unlisted
             unlisted_rps.add(global_owner_rp[k])
         else:
-            acc = by_session.get(ow)
-            if acc is None:
-                by_session[ow] = [vals[0], vals[1], vals[2], vals[3]]
-            else:
-                for i in range(4):
-                    acc[i] += vals[i]
+            acc = by_session.setdefault(ow, {"t": [0, 0, 0, 0], "m": {}})
+        per_model = acc["m"].setdefault(vals[4], [0, 0, 0, 0])
+        for i in range(4):
+            acc["t"][i] += vals[i]
+            per_model[i] += vals[i]
+        aux = vals[5]
+        if aux and aux[0] == "wb":
+            credit = aux[2]
+            kind = "none" if credit is None else ("paid" if credit > 0 else "free")
+            bucket = credit_buckets.setdefault((vals[4], aux[1], credit_band(vals[4], aux[3]), kind), [0, 0.0, 0, 0, 0, 0])
+            bucket[0] += 1
+            bucket[1] += credit or 0
+            for i in range(4):
+                bucket[i + 2] += vals[i]
 
-    by_session_out = {
-        fav_id: {"nci": int(v[0]), "cw": int(v[1]), "cr": int(v[2]), "out": int(v[3])}
-        for fav_id, v in by_session.items()
-        if any(v)
-    }
-    unlisted_out = (
-        {"nci": int(unlisted[0]), "cw": int(unlisted[1]), "cr": int(unlisted[2]), "out": int(unlisted[3])}
-        if any(unlisted)
-        else None
-    )
+    def pack(acc):
+        t = acc["t"]
+        return {"nci": t[0], "cw": t[1], "cr": t[2], "out": t[3], "m": acc["m"]}
+
+    by_session_out = {fav_id: pack(v) for fav_id, v in by_session.items() if any(v["t"])}
+    unlisted_out = pack(unlisted) if any(unlisted["t"]) else None
+    credits_out = [
+        {"m": key[0], "ch": key[1], "p": key[2], "k": key[3], "n": b[0], "c": round(b[1], 4),
+         "nci": b[2], "cw": b[3], "cr": b[4], "out": b[5]}
+        for key, b in sorted(credit_buckets.items())
+    ]
     updated_agents[ag] = {
         "fp": agent_fp,
         "bySession": by_session_out,
         "unlisted": unlisted_out,
         "unlistedFileCount": len(unlisted_rps) if unlisted_out is not None else 0,
+        "credits": credits_out,
     }
 
 print(
@@ -1414,6 +1624,7 @@ export async function scanHostTokenStats(
       bySession,
       unlisted,
       unlistedFileCount: unlisted ? sanitizeCount(raw.unlistedFileCount) : 0,
+      credits: sanitizeCreditBuckets(raw.credits),
     }
     updatedAgents += 1
   }

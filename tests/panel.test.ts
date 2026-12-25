@@ -118,6 +118,8 @@ async function loadPanel(
         return {
           bySessionId: extra.tokenStats ?? {},
           unlistedByHostAgent: extra.tokenUnlisted ?? {},
+          modelFamilies: extra.modelFamilies ?? {},
+          workbuddyCredits: extra.workbuddyCredits ?? {},
           scanning: extra.statsScanning === true,
           hostErrors: {},
           updatedAt: Date.now(),
@@ -580,5 +582,77 @@ describe('panel tabs and token stats view', () => {
     assert.match(listEl.innerHTML, /0\.0505 B/)
     assert.deepEqual(titles(listEl.innerHTML), ['远程构建脚本排查'])
     assert.doesNotMatch(listEl.innerHTML, /其他（worker、自动化、已归档等，未在历史中列出）/)
+  })
+
+  it('按模型 shows one row per model that adds up to the total, and follows host and sort', async () => {
+    const withModels = {
+      [sBig.favoriteId]: {
+        ...tokenStats[sBig.favoriteId],
+        byModel: { 'gpt:sol': [10_000_000, 0, 150_000_000, 1_500_000], 'gpt:luna': [0, 0, 40_000_000, 500_000] },
+      },
+      [sSmall.favoriteId]: { ...tokenStats[sSmall.favoriteId], byModel: { 'gpt:luna': [400_000, 0, 3_000_000, 100_000] } },
+      [sRemote.favoriteId]: {
+        ...tokenStats[sRemote.favoriteId],
+        byModel: { 'claude:opus': [100_000, 900_000, 49_000_000, 500_000] },
+      },
+    }
+    const modelFamilies = {
+      'gpt:sol': { label: 'GPT Sol', recognized: true, rawByHost: { local: ['gpt-6-sol', 'gpt-5.6-sol'] } },
+      'gpt:luna': { label: 'GPT Luna', recognized: true, rawByHost: { local: ['gpt-6-luna'] } },
+      'claude:opus': { label: 'Claude Opus', recognized: true, rawByHost: { 'env:remote-1': ['claude-opus-5-5'] } },
+    }
+    const creditUsage = (totalTokens: number) => ({ totalTokens })
+    const workbuddyCredits = {
+      all: {
+        credits: 12.5,
+        per1000: { input: 8_000_000, cache: 190_000_000, output: 2_000_000, total: 200_000_000 },
+        freeUsage: creditUsage(30_000_000),
+        unrecordedUsage: creditUsage(0),
+        rows: [],
+      },
+    }
+    const { els } = await loadPanel([], {
+      hosts,
+      historySessions: [sBig, sSmall, sRemote],
+      tokenStats: withModels,
+      tokenUnlisted,
+      modelFamilies,
+      workbuddyCredits,
+    })
+    await els.get('viewTabs')!.fire('click', target({ 'data-view': 'stats' }))
+    await new Promise((r) => setTimeout(r, 0))
+    const listEl = els.get('list')!
+    const groupModes = () => [...listEl.innerHTML.matchAll(/data-stats-group="([^"]+)">([^<]+)</g)].map((m) => [m[1], m[2]])
+    assert.deepEqual(groupModes(), [['flat', '不分组'], ['agent', '按智能体'], ['model', '按模型']])
+
+    assert.match(listEl.innerHTML, /WorkBuddy 1000 积分/)
+    assert.match(listEl.innerHTML, /≈ 0\.2000 B/)
+    assert.match(listEl.innerHTML, /共 12\.50 积分/)
+    assert.match(listEl.innerHTML, /免费 0\.0300 B 不计入/)
+
+    await listEl.fire('click', target({ 'data-stats-group': 'model' }))
+    const rows = () =>
+      [...listEl.innerHTML.matchAll(/data-stats-model="([^"]*)"[\s\S]*?总计：([\d,]+) tokens/g)].map(
+        (m) => [m[1], Number(m[2].replaceAll(',', ''))] as const,
+      )
+    // The codex unlisted bucket (100M) has no model data, so it lands in the unrecognized row
+    assert.deepEqual(rows(), [
+      ['gpt:sol', 161_500_000],
+      ['unknown:', 100_000_000],
+      ['claude:opus', 50_500_000],
+      ['gpt:luna', 44_000_000],
+    ])
+    assert.equal(rows().reduce((a, r) => a + r[1], 0), 356_000_000)
+    assert.match(listEl.innerHTML, /未识别：（记录无模型名）/)
+    assert.match(listEl.innerHTML, /包含：gpt-5\.6-sol、gpt-6-sol/)
+    assert.deepEqual(titles(listEl.innerHTML), [], 'the model view lists no sessions')
+    assert.doesNotMatch(listEl.innerHTML, /data-toggle-stats-group/)
+
+    await listEl.fire('click', target({ 'data-stats-sort': 'asc' }))
+    assert.deepEqual(rows().map((r) => r[0]), ['gpt:luna', 'claude:opus', 'unknown:', 'gpt:sol'])
+
+    await els.get('serverBar')!.fire('click', target({ 'data-host': 'env:remote-1' }))
+    assert.deepEqual(rows(), [['claude:opus', 50_500_000]])
+    assert.doesNotMatch(listEl.innerHTML, /WorkBuddy 1000 积分/, 'a host without WorkBuddy usage has no card')
   })
 })
