@@ -1,17 +1,36 @@
-import { resolveSshAliasForHost, runPythonScript, type TranscriptFileRef } from './session-store.ts'
+import { isGroupHistorySession } from './model.ts'
+import {
+  resolveLocalOrcaDataDir,
+  resolveSshAliasForHost,
+  runPythonScript,
+  type TranscriptFileRef,
+} from './session-store.ts'
 import type {
+  AgentUnlistedStatsEntry,
   HostInfo,
   SessionRecord,
   SessionTokenStatsEntry,
+  TokenStatsSnapshot,
   TokenUsage,
 } from './types.ts'
 
-export const TOKEN_PARSER_VERSION = 1
+export const TOKEN_PARSER_VERSION = 2
 
-export interface StoredTokenCacheEntry {
-  /** Fingerprint of all transcript files & parser version used to compute this entry */
-  fp: string
-  hasData: boolean
+export const STATS_SUPPORTED_AGENTS = [
+  'claude',
+  'codex',
+  'dsh',
+  'antigravity',
+  'codebuddy',
+] as const
+
+export const STATS_EXCLUDED_AGENTS = new Set(['pi'])
+
+export function isStatsExcludedAgent(agent: string | null | undefined): boolean {
+  return STATS_EXCLUDED_AGENTS.has(String(agent || '').trim().toLowerCase())
+}
+
+export interface StoredTokenNumbers {
   /** Non-cached input tokens */
   nci: number
   /** Cache write / creation input tokens */
@@ -22,28 +41,62 @@ export interface StoredTokenCacheEntry {
   out: number
 }
 
+export interface StoredHostAgentCache {
+  /** Fingerprint of all discovered files, ownership, and parser version for this (host, agent) */
+  fp: string
+  /** Globally-deduped usage owned by visible history sessions for this agent */
+  bySession: Record<string, StoredTokenNumbers>
+  /** Globally-deduped usage owned by unlisted files (workers, automations, archived, probes, etc.) */
+  unlisted: StoredTokenNumbers | null
+  /** Count of unlisted files contributing non-zero tokens */
+  unlistedFileCount: number
+}
+
 export interface StoredTokenCache {
-  version: 1
-  entries: Record<string, StoredTokenCacheEntry>
+  version: 2
+  /** Keyed by `${hostKey}::${agent}` */
+  hostAgents: Record<string, StoredHostAgentCache>
 }
 
 export interface TokenUsageSummary {
   usage: TokenUsage | null
   withDataCount: number
+  noDataCount: number
   totalCount: number
+}
+
+export interface AgentGroupSessionItem {
+  session: SessionRecord
+  usage: TokenUsage
 }
 
 export interface AgentTokenGroup {
   agent: string
-  sessions: SessionRecord[]
+  /** Visible history sessions with token data for this agent */
+  items: AgentGroupSessionItem[]
+  /** Unlisted host-wide usage bucket ("其他") for this agent, if any */
+  unlisted: { usage: TokenUsage; fileCount: number } | null
+  /** Exact agent subtotal = sum(items) + unlisted */
   usage: TokenUsage | null
   withDataCount: number
+  noDataCount: number
   totalCount: number
 }
 
 function sanitizeCount(raw: unknown): number {
   if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) return 0
   return Math.round(raw)
+}
+
+function sanitizeNumbers(raw: unknown): StoredTokenNumbers | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  const nci = sanitizeCount(r.nci)
+  const cw = sanitizeCount(r.cw)
+  const cr = sanitizeCount(r.cr)
+  const out = sanitizeCount(r.out)
+  if (!(nci || cw || cr || out)) return null
+  return { nci, cw, cr, out }
 }
 
 /**
@@ -81,53 +134,138 @@ export function buildTokenUsage(raw: {
   }
 }
 
-export function cacheEntryToStatsEntry(
-  favoriteId: string,
-  entry: StoredTokenCacheEntry | null | undefined,
-): SessionTokenStatsEntry {
-  if (!entry || !entry.hasData) {
-    return { favoriteId, hasData: false, usage: null }
-  }
-  return {
-    favoriteId,
-    hasData: true,
-    usage: buildTokenUsage({
-      nonCachedInputTokens: entry.nci,
-      cacheWriteTokens: entry.cw,
-      cacheReadTokens: entry.cr,
-      outputTokens: entry.out,
-    }),
-  }
+export function numbersToTokenUsage(nums: StoredTokenNumbers): TokenUsage {
+  return buildTokenUsage({
+    nonCachedInputTokens: nums.nci,
+    cacheWriteTokens: nums.cw,
+    cacheReadTokens: nums.cr,
+    outputTokens: nums.out,
+  })
 }
 
 export function parseStoredTokenCache(raw: unknown): StoredTokenCache {
-  const entries: Record<string, StoredTokenCacheEntry> = {}
+  const hostAgents: Record<string, StoredHostAgentCache> = {}
   if (!raw || typeof raw !== 'object') {
-    return { version: 1, entries }
+    return { version: 2, hostAgents }
   }
   const obj = raw as Record<string, unknown>
-  if (obj.version !== 1 || !obj.entries || typeof obj.entries !== 'object') {
-    return { version: 1, entries }
+  if (obj.version !== 2 || !obj.hostAgents || typeof obj.hostAgents !== 'object') {
+    return { version: 2, hostAgents }
   }
-  for (const [key, val] of Object.entries(obj.entries as Record<string, unknown>)) {
+  for (const [key, val] of Object.entries(obj.hostAgents as Record<string, unknown>)) {
     if (!key || !val || typeof val !== 'object') continue
+    const sep = key.lastIndexOf('::')
+    if (sep <= 0) continue
+    const agent = key.slice(sep + 2).toLowerCase()
+    if (isStatsExcludedAgent(agent)) continue
     const e = val as Record<string, unknown>
     if (typeof e.fp !== 'string') continue
-    entries[key] = {
+    const bySession: Record<string, StoredTokenNumbers> = {}
+    if (e.bySession && typeof e.bySession === 'object') {
+      for (const [favId, rawNums] of Object.entries(e.bySession as Record<string, unknown>)) {
+        const nums = sanitizeNumbers(rawNums)
+        if (favId && nums) bySession[favId] = nums
+      }
+    }
+    const unlisted = sanitizeNumbers(e.unlisted)
+    hostAgents[key] = {
       fp: e.fp,
-      hasData: e.hasData === true,
-      nci: sanitizeCount(e.nci),
-      cw: sanitizeCount(e.cw),
-      cr: sanitizeCount(e.cr),
-      out: sanitizeCount(e.out),
+      bySession,
+      unlisted,
+      unlistedFileCount: unlisted ? sanitizeCount(e.unlistedFileCount) : 0,
     }
   }
-  return { version: 1, entries }
+  return { version: 2, hostAgents }
 }
 
 /**
- * Sums token usage across sessions, ignoring sessions without data ("无数据").
- * Returns `usage: null` when no session has data so callers never display a fake 0 total.
+ * Builds the UI snapshot from host-agent cache entries and visible history sessions.
+ * Pi sessions and Pi host-agent entries are always omitted from stats.
+ */
+export function buildTokenStatsSnapshot(
+  historySessions: ReadonlyArray<SessionRecord>,
+  cache: StoredTokenCache,
+  opts: {
+    scanning: boolean
+    hostErrors?: Record<string, string>
+    updatedAt: number
+  },
+): TokenStatsSnapshot {
+  const bySessionId: Record<string, SessionTokenStatsEntry> = {}
+  const unlistedByHostAgent: Record<string, AgentUnlistedStatsEntry> = {}
+
+  const scannedHosts = new Set<string>()
+  for (const [key, entry] of Object.entries(cache.hostAgents)) {
+    const sep = key.lastIndexOf('::')
+    if (sep <= 0) continue
+    const hostKey = key.slice(0, sep)
+    const agent = key.slice(sep + 2).toLowerCase()
+    if (isStatsExcludedAgent(agent)) continue
+    scannedHosts.add(hostKey)
+    if (entry.unlisted) {
+      unlistedByHostAgent[key] = {
+        hostKey,
+        agent,
+        usage: numbersToTokenUsage(entry.unlisted),
+        fileCount: entry.unlistedFileCount,
+      }
+    }
+  }
+
+  for (const s of historySessions) {
+    if (isStatsExcludedAgent(s.agent)) continue
+    const byAgent: Record<string, TokenUsage> = {}
+    let nci = 0
+    let cw = 0
+    let cr = 0
+    let out = 0
+    let count = 0
+
+    for (const agent of STATS_SUPPORTED_AGENTS) {
+      const ha = cache.hostAgents[`${s.hostKey}::${agent}`]
+      const nums = ha?.bySession[s.favoriteId]
+      if (!nums) continue
+      byAgent[agent] = numbersToTokenUsage(nums)
+      nci += nums.nci
+      cw += nums.cw
+      cr += nums.cr
+      out += nums.out
+      count += 1
+    }
+
+    if (count > 0) {
+      bySessionId[s.favoriteId] = {
+        favoriteId: s.favoriteId,
+        hasData: true,
+        usage: buildTokenUsage({
+          nonCachedInputTokens: nci,
+          cacheWriteTokens: cw,
+          cacheReadTokens: cr,
+          outputTokens: out,
+        }),
+        byAgent,
+      }
+    } else if (!opts.scanning || scannedHosts.has(s.hostKey)) {
+      bySessionId[s.favoriteId] = {
+        favoriteId: s.favoriteId,
+        hasData: false,
+        usage: null,
+      }
+    }
+  }
+
+  return {
+    bySessionId,
+    unlistedByHostAgent,
+    scanning: opts.scanning,
+    hostErrors: { ...(opts.hostErrors ?? {}) },
+    updatedAt: opts.updatedAt,
+  }
+}
+
+/**
+ * Sums token usage across entries, ignoring entries without data ("无数据").
+ * Returns `usage: null` when no entry has data so callers never display a fake 0 total.
  */
 export function sumTokenUsages(
   entries: ReadonlyArray<SessionTokenStatsEntry | TokenUsage | null | undefined>,
@@ -154,6 +292,7 @@ export function sumTokenUsages(
     out += sanitizeCount(u.outputTokens)
   }
 
+  const totalCount = entries.length
   return {
     usage:
       withDataCount > 0
@@ -165,22 +304,28 @@ export function sumTokenUsages(
           })
         : null,
     withDataCount,
-    totalCount: entries.length,
+    noDataCount: Math.max(0, totalCount - withDataCount),
+    totalCount,
   }
 }
 
 /**
- * Formats an exact integer token count in billion tokens ("B").
- * Always keeps unit "B" while adapting decimals so small sessions stay distinguishable
- * (e.g., 3,500,000 -> "0.0035 B", 350,000 -> "0.00035 B", 35,000 -> "0.000035 B").
+ * Formats an exact integer token count:
+ * - 0 or non-positive -> "0 B"
+ * - >= 0.01 B (10,000,000 tokens) -> B with `billionDecimals` (2 for top grand total, 4 for all other numbers)
+ * - < 0.01 B -> M (million tokens, 10^6) with 2 decimals, e.g. 3,500,000 -> "3.50 M" (<5,000 -> "<0.01 M")
  */
-export function formatBillionTokens(tokens: number): string {
+export function formatTokenCount(tokens: number, billionDecimals: 2 | 4 = 4): string {
   if (!Number.isFinite(tokens) || tokens <= 0) return '0 B'
-  const b = tokens / 1e9
-  if (tokens >= 1_000_000) return `${b.toFixed(4)} B`
-  if (tokens >= 100_000) return `${b.toFixed(5)} B`
-  if (tokens >= 1_000) return `${b.toFixed(6)} B`
-  return '<0.000001 B'
+  if (tokens >= 10_000_000) {
+    return `${(tokens / 1e9).toFixed(billionDecimals)} B`
+  }
+  if (tokens < 5_000) return '<0.01 M'
+  return `${(tokens / 1e6).toFixed(2)} M`
+}
+
+export function formatBillionTokens(tokens: number, billionDecimals: 2 | 4 = 4): string {
+  return formatTokenCount(tokens, billionDecimals)
 }
 
 export function formatCacheHitRate(rate: number | null | undefined): string {
@@ -193,48 +338,119 @@ export function sortSessionsByTokens(
   statsById: Readonly<Record<string, SessionTokenStatsEntry | undefined>>,
   direction: 'desc' | 'asc' = 'desc',
 ): SessionRecord[] {
-  return [...sessions].sort((a, b) => {
-    const sa = statsById[a.favoriteId]
-    const sb = statsById[b.favoriteId]
-    const hasA = Boolean(sa?.hasData && sa.usage)
-    const hasB = Boolean(sb?.hasData && sb.usage)
-    if (hasA !== hasB) return hasA ? -1 : 1
-    if (hasA && hasB) {
-      const diff =
-        direction === 'asc'
-          ? sa!.usage!.totalTokens - sb!.usage!.totalTokens
-          : sb!.usage!.totalTokens - sa!.usage!.totalTokens
-      if (diff !== 0) return diff
-    }
-    const timeDiff = (b.updatedAt || 0) - (a.updatedAt || 0)
-    if (timeDiff !== 0) return timeDiff
-    return a.favoriteId.localeCompare(b.favoriteId)
-  })
+  return [...sessions]
+    .filter((s) => !isStatsExcludedAgent(s.agent))
+    .sort((a, b) => {
+      const sa = statsById[a.favoriteId]
+      const sb = statsById[b.favoriteId]
+      const hasA = Boolean(sa?.hasData && sa.usage)
+      const hasB = Boolean(sb?.hasData && sb.usage)
+      if (hasA !== hasB) return hasA ? -1 : 1
+      if (hasA && hasB) {
+        const diff =
+          direction === 'asc'
+            ? sa!.usage!.totalTokens - sb!.usage!.totalTokens
+            : sb!.usage!.totalTokens - sa!.usage!.totalTokens
+        if (diff !== 0) return diff
+      }
+      const timeDiff = (b.updatedAt || 0) - (a.updatedAt || 0)
+      if (timeDiff !== 0) return timeDiff
+      return a.favoriteId.localeCompare(b.favoriteId)
+    })
 }
 
 export function groupSessionsByAgentWithStats(
   sessions: ReadonlyArray<SessionRecord>,
   statsById: Readonly<Record<string, SessionTokenStatsEntry | undefined>>,
   direction: 'desc' | 'asc' = 'desc',
+  unlistedEntries?: ReadonlyArray<AgentUnlistedStatsEntry>,
 ): AgentTokenGroup[] {
-  const byAgent = new Map<string, SessionRecord[]>()
+  const itemsByAgent = new Map<string, AgentGroupSessionItem[]>()
+  const noDataByAgent = new Map<string, number>()
+  const unlistedByAgent = new Map<string, { nci: number; cw: number; cr: number; out: number; fileCount: number }>()
+
+  const ensureAgent = (ag: string) => {
+    if (!itemsByAgent.has(ag)) itemsByAgent.set(ag, [])
+    if (!noDataByAgent.has(ag)) noDataByAgent.set(ag, 0)
+  }
+
   for (const s of sessions) {
-    const key = String(s.agent || 'other').toLowerCase()
-    const list = byAgent.get(key) ?? []
-    list.push(s)
-    byAgent.set(key, list)
+    const primaryAgent = String(s.agent || 'other').toLowerCase()
+    if (isStatsExcludedAgent(primaryAgent)) continue
+    const entry = statsById[s.favoriteId]
+    if (entry?.hasData && entry.usage) {
+      const breakdown = entry.byAgent && Object.keys(entry.byAgent).length > 0
+        ? entry.byAgent
+        : { [primaryAgent]: entry.usage }
+      let placed = false
+      for (const [agRaw, usage] of Object.entries(breakdown)) {
+        const ag = agRaw.toLowerCase()
+        if (isStatsExcludedAgent(ag) || !usage || usage.totalTokens <= 0) continue
+        ensureAgent(ag)
+        itemsByAgent.get(ag)!.push({ session: s, usage })
+        placed = true
+      }
+      if (!placed) {
+        ensureAgent(primaryAgent)
+        noDataByAgent.set(primaryAgent, (noDataByAgent.get(primaryAgent) ?? 0) + 1)
+      }
+    } else {
+      ensureAgent(primaryAgent)
+      noDataByAgent.set(primaryAgent, (noDataByAgent.get(primaryAgent) ?? 0) + 1)
+    }
+  }
+
+  for (const u of unlistedEntries ?? []) {
+    const ag = String(u.agent || '').toLowerCase()
+    if (!ag || isStatsExcludedAgent(ag) || !u.usage || u.usage.totalTokens <= 0) continue
+    ensureAgent(ag)
+    const acc = unlistedByAgent.get(ag) ?? { nci: 0, cw: 0, cr: 0, out: 0, fileCount: 0 }
+    acc.nci += sanitizeCount(u.usage.nonCachedInputTokens)
+    acc.cw += sanitizeCount(u.usage.cacheWriteTokens)
+    acc.cr += sanitizeCount(u.usage.cacheReadTokens)
+    acc.out += sanitizeCount(u.usage.outputTokens)
+    acc.fileCount += sanitizeCount(u.fileCount)
+    unlistedByAgent.set(ag, acc)
   }
 
   const groups: AgentTokenGroup[] = []
-  for (const [agent, items] of byAgent.entries()) {
-    const sorted = sortSessionsByTokens(items, statsById, direction)
-    const summary = sumTokenUsages(sorted.map((s) => statsById[s.favoriteId] ?? null))
+  for (const [agent, rawItems] of itemsByAgent.entries()) {
+    const items = [...rawItems].sort((a, b) => {
+      const diff =
+        direction === 'asc'
+          ? a.usage.totalTokens - b.usage.totalTokens
+          : b.usage.totalTokens - a.usage.totalTokens
+      if (diff !== 0) return diff
+      const td = (b.session.updatedAt || 0) - (a.session.updatedAt || 0)
+      if (td !== 0) return td
+      return a.session.favoriteId.localeCompare(b.session.favoriteId)
+    })
+    const rawUnlisted = unlistedByAgent.get(agent)
+    const unlisted = rawUnlisted
+      ? {
+          usage: buildTokenUsage({
+            nonCachedInputTokens: rawUnlisted.nci,
+            cacheWriteTokens: rawUnlisted.cw,
+            cacheReadTokens: rawUnlisted.cr,
+            outputTokens: rawUnlisted.out,
+          }),
+          fileCount: rawUnlisted.fileCount,
+        }
+      : null
+
+    const usageList: TokenUsage[] = items.map((x) => x.usage)
+    if (unlisted) usageList.push(unlisted.usage)
+    const sum = sumTokenUsages(usageList)
+    const noDataCount = noDataByAgent.get(agent) ?? 0
+
     groups.push({
       agent,
-      sessions: sorted,
-      usage: summary.usage,
-      withDataCount: summary.withDataCount,
-      totalCount: summary.totalCount,
+      items,
+      unlisted,
+      usage: sum.usage,
+      withDataCount: items.length,
+      noDataCount,
+      totalCount: items.length + noDataCount,
     })
   }
 
@@ -265,12 +481,14 @@ export function assignSessionTranscriptFiles(
   sessions: ReadonlyArray<SessionRecord>,
   searchFilesBySid: ReadonlyMap<string, TranscriptFileRef[]>,
 ): Map<string, TranscriptFileRef[]> {
-  const ordered = [...sessions].sort(
-    (a, b) =>
-      (b.updatedAt || 0) - (a.updatedAt || 0) ||
-      (b.messageCount || 0) - (a.messageCount || 0) ||
-      a.favoriteId.localeCompare(b.favoriteId),
-  )
+  const ordered = [...sessions]
+    .filter((s) => !isStatsExcludedAgent(s.agent))
+    .sort(
+      (a, b) =>
+        (b.updatedAt || 0) - (a.updatedAt || 0) ||
+        (b.messageCount || 0) - (a.messageCount || 0) ||
+        a.favoriteId.localeCompare(b.favoriteId),
+    )
   const claimedPaths = new Set<string>()
   const assigned = new Map<string, TranscriptFileRef[]>()
 
@@ -282,6 +500,7 @@ export function assignSessionTranscriptFiles(
       if (!refs) continue
       for (const ref of refs) {
         if (!ref.filePath || ref.filePath.includes('#orca-journal:')) continue
+        if (isStatsExcludedAgent(ref.agent)) continue
         if (claimedPaths.has(ref.filePath)) continue
         claimedPaths.add(ref.filePath)
         list.push(ref)
@@ -307,16 +526,31 @@ export function assignSessionTranscriptFiles(
   return assigned
 }
 
-export interface TokenScanManifestEntry {
+export interface HostTokenScanManifestSession {
+  favId: string
+  agent: string
+  isGroup: boolean
+  createdAt: number
+  primaryIds: string[]
+  secondaryIds: string[]
   files: Array<[string, string]>
-  cachedFp?: string | null
+}
+
+export interface HostTokenScanManifest {
+  orcaDir: string
+  useDefaultRoots: boolean
+  scanRoots?: Partial<Record<string, string[]>>
+  cachedAgentFps: Record<string, string>
+  sessions: HostTokenScanManifestSession[]
 }
 
 const PY_SCAN_TOKENS_BODY = String.raw`
-import base64, glob, hashlib, json, os, shutil, subprocess, sys
+import base64, datetime, glob, hashlib, json, os, re, shutil, subprocess, sys
 
 PARSER_VERSION = __PARSER_VERSION__
 MANIFEST = json.loads(base64.b64decode("__MANIFEST_B64__").decode("utf-8"))
+SUPPORTED_AGENTS = ("claude", "codex", "dsh", "antigravity", "codebuddy")
+UUID_RE = re.compile(r"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})")
 
 def find_zstd_bin():
     found = shutil.which("zstd")
@@ -401,49 +635,19 @@ def loads_line(line):
         except Exception:
             return None
 
-def expand_session_files(raw_files):
-    expanded = []
-    seen = set()
-    for pair in raw_files:
-        if not isinstance(pair, list) or len(pair) != 2:
-            continue
-        ag, fp = str(pair[0] or "").lower(), str(pair[1] or "")
-        if not fp or "#orca-journal:" in fp:
-            continue
-        if not os.path.isfile(fp):
-            continue
-        try:
-            rp = os.path.realpath(fp)
-            st = os.stat(fp)
-        except OSError:
-            continue
-        if rp not in seen:
-            seen.add(rp)
-            expanded.append((ag, fp, rp, int(st.st_mtime * 1000), int(st.st_size)))
-        if ag == "claude" and fp.endswith(".jsonl"):
-            sdir = fp[:-6] + "/subagents"
-            if os.path.isdir(sdir):
-                for sf in sorted(glob.glob(os.path.join(sdir, "*.jsonl"))):
-                    try:
-                        srp = os.path.realpath(sf)
-                        sst = os.stat(sf)
-                    except OSError:
-                        continue
-                    if srp not in seen:
-                        seen.add(srp)
-                        expanded.append(("claude", sf, srp, int(sst.st_mtime * 1000), int(sst.st_size)))
-    expanded.sort(key=lambda x: (x[0], x[2]))
-    return expanded
-
-def compute_fingerprint(expanded):
-    if not expanded:
-        return ""
-    sig = json.dumps(
-        [PARSER_VERSION, [[a, rp, mt, sz] for a, _fp, rp, mt, sz in expanded]],
-        separators=(",", ":"),
-        ensure_ascii=False,
-    )
-    return hashlib.sha1(sig.encode("utf-8")).hexdigest()[:20]
+def parse_iso_ms(raw):
+    if isinstance(raw, (int, float)) and raw > 0:
+        return int(raw)
+    if not isinstance(raw, str) or not raw.strip():
+        return 0
+    s = raw.strip()
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    try:
+        dt = datetime.datetime.fromisoformat(s)
+        return int(dt.timestamp() * 1000)
+    except Exception:
+        return 0
 
 def merge_max(store, key, vals):
     prev = store.get(key)
@@ -457,17 +661,187 @@ def merge_max(store, key, vals):
             max(prev[3], vals[3]),
         )
 
-def parse_codex_file(fp):
-    # Track cumulative total_token_usage peaks across monotonic segments (handles duplicate
-    # token_count events without double counting and handles mid-file resets if any occur).
-    tc_sum = [0, 0, 0, 0]
+def get_orca_dirs():
+    dirs = []
+    override = MANIFEST.get("orcaDir") or ""
+    if override and os.path.isdir(override):
+        dirs.append(override)
+    for cand in (
+        os.path.expanduser("~/Library/Application Support/orca"),
+        os.path.expanduser("~/.orca"),
+        os.path.expanduser("~/.config/orca"),
+        os.path.expanduser("~/.local/share/orca"),
+    ):
+        if os.path.isdir(cand):
+            rp = os.path.realpath(cand)
+            if not any(os.path.realpath(d) == rp for d in dirs):
+                dirs.append(cand)
+    return dirs
+
+def default_roots_for_agent(ag, orca_dirs):
+    home = os.path.expanduser("~")
+    roots = []
+    if ag == "claude":
+        roots.append(os.path.join(home, ".claude", "projects"))
+        for od in orca_dirs:
+            roots.extend(sorted(glob.glob(os.path.join(od, "claude-profiles", "*", "home", "projects"))))
+    elif ag == "codex":
+        roots.append(os.path.join(home, ".codex", "sessions"))
+        roots.append(os.path.join(home, ".codex", "archived_sessions"))
+        for od in orca_dirs:
+            roots.extend(sorted(glob.glob(os.path.join(od, "codex-accounts", "*", "home", "sessions"))))
+            roots.extend(sorted(glob.glob(os.path.join(od, "codex-accounts", "*", "home", "archived_sessions"))))
+            roots.append(os.path.join(od, "codex-runtime-home", "sessions"))
+            roots.append(os.path.join(od, "codex-runtime-home", "archived_sessions"))
+    elif ag == "dsh":
+        roots.append(os.path.join(home, ".dsh", "sessions"))
+    elif ag == "antigravity":
+        roots.append(os.path.join(home, ".gemini", "antigravity-cli", "brain"))
+        roots.append(os.path.join(home, ".gemini", "antigravity", "brain"))
+        for od in orca_dirs:
+            roots.append(os.path.join(od, "agy-sessions"))
+    elif ag == "codebuddy":
+        roots.append(os.path.join(home, ".codebuddy", "projects"))
+    return [r for r in roots if r and os.path.isdir(r)]
+
+def normalize_agent_file_path(ag, fp):
+    if ag == "antigravity" and os.path.basename(fp) == "transcript.jsonl":
+        sib = os.path.join(os.path.dirname(fp), "transcript_full.jsonl")
+        if os.path.isfile(sib):
+            return sib
+    return fp
+
+def walk_safe(root, followlinks=False):
+    seen_dirs = set()
+    for dp, dns, fns in os.walk(root, followlinks=followlinks):
+        try:
+            st = os.stat(dp)
+            key = (st.st_dev, st.st_ino)
+            if key in seen_dirs:
+                dns[:] = []
+                continue
+            seen_dirs.add(key)
+        except OSError:
+            dns[:] = []
+            continue
+        yield dp, dns, fns
+
+def discover_files_in_root(ag, root):
+    found = []
+    if not os.path.isdir(root):
+        return found
+    if ag == "antigravity":
+        for dp, dns, fns in walk_safe(root, followlinks=False):
+            dns[:] = [d for d in dns if d != "chunks"]
+            if "transcript_full.jsonl" in fns:
+                found.append(os.path.join(dp, "transcript_full.jsonl"))
+            elif "transcript.jsonl" in fns:
+                found.append(os.path.join(dp, "transcript.jsonl"))
+        return found
+    exts = (".jsonl",)
+    follow = False
+    if ag == "claude":
+        exts = (".jsonl",)
+        follow = True
+    elif ag == "codex":
+        exts = (".jsonl", ".jsonl.zst")
+        follow = True
+    elif ag == "dsh":
+        exts = (".jsonl", ".jsonl.zstd", ".jsonl.zst")
+    elif ag == "codebuddy":
+        exts = (".jsonl",)
+    for dp, dns, fns in walk_safe(root, followlinks=follow):
+        for fn in fns:
+            if any(fn.endswith(ext) for ext in exts):
+                found.append(os.path.join(dp, fn))
+    return found
+
+def infer_native_ids(ag, fp):
+    bn = os.path.basename(fp)
+    ids = []
+    if ag == "claude":
+        norm = fp.replace("\\", "/")
+        if "/subagents/" in norm:
+            parent_dir = os.path.basename(os.path.dirname(os.path.dirname(fp)))
+            if parent_dir:
+                ids.append(parent_dir)
+        elif bn.endswith(".jsonl"):
+            ids.append(bn[:-6])
+    elif ag == "codex":
+        for m in UUID_RE.findall(bn):
+            if m not in ids:
+                ids.append(m)
+    elif ag == "dsh":
+        parent = os.path.basename(os.path.dirname(fp))
+        if parent:
+            ids.append(parent)
+    elif ag == "antigravity":
+        parts = fp.replace("\\", "/").split("/")
+        if len(parts) >= 4 and parts[-2] == "logs" and parts[-3] == ".system_generated":
+            ids.append(parts[-4])
+    elif ag == "codebuddy":
+        if bn.endswith(".jsonl"):
+            ids.append(bn[:-6])
+    return ids
+
+def parse_claude_file(fp, rp):
+    items = {}
+    for line in iter_lines_bytes(fp):
+        if b'"usage"' not in line or b'"assistant"' not in line:
+            continue
+        obj = loads_line(line)
+        if not isinstance(obj, dict) or obj.get("type") != "assistant":
+            continue
+        m = obj.get("message")
+        if not isinstance(m, dict):
+            continue
+        u = m.get("usage")
+        if not isinstance(u, dict):
+            continue
+        nci = max(0, int(u.get("input_tokens") or 0))
+        cw = max(0, int(u.get("cache_creation_input_tokens") or 0))
+        cr = max(0, int(u.get("cache_read_input_tokens") or 0))
+        out = max(0, int(u.get("output_tokens") or 0))
+        if not (nci or cw or cr or out):
+            continue
+        key = m.get("id") or obj.get("requestId") or obj.get("uuid")
+        if not key:
+            key = ("cl_anon", rp, obj.get("timestamp"), nci, cw, cr, out)
+        merge_max(items, key, (nci, cw, cr, out))
+    return 0, items
+
+def parse_codex_file(fp, rp):
+    header_ms = 0
+    meta_sid = None
+    has_last_tc = False
+    tc_last_items = {}
+    prev_tc_tot_tuple = None
+    tc_step_idx = 0
+
+    # Fallback monotonic segment peaks when last_token_usage is absent (legacy / synthetic)
+    tc_cum_segs = []
     tc_prev_tot = -1
     tc_peak = None
-    tur_sum = [0, 0, 0, 0]
+    tc_peak_tot = None
+
+    tur_cum_segs = []
     tur_prev_tot = -1
     tur_peak = None
+    tur_peak_tot = None
 
     for line in iter_lines_bytes(fp):
+        if meta_sid is None and b'"session_meta"' in line:
+            obj = loads_line(line)
+            if isinstance(obj, dict) and obj.get("type") == "session_meta":
+                pl = obj.get("payload")
+                if isinstance(pl, dict):
+                    if isinstance(pl.get("id"), str) and pl["id"]:
+                        meta_sid = pl["id"]
+                    ts_ms = parse_iso_ms(pl.get("timestamp"))
+                    if ts_ms > 0 and header_ms == 0:
+                        header_ms = ts_ms
+            continue
+
         if b'"token_count"' not in line and b'"token_usage_record"' not in line:
             continue
         obj = loads_line(line)
@@ -475,6 +849,7 @@ def parse_codex_file(fp):
             continue
         t = obj.get("type")
         tu = None
+        lu = None
         is_tc = False
         if t == "event_msg":
             pl = obj.get("payload")
@@ -482,6 +857,7 @@ def parse_codex_file(fp):
                 info = pl.get("info")
                 if isinstance(info, dict) and isinstance(info.get("total_token_usage"), dict):
                     tu = info["total_token_usage"]
+                    lu = info.get("last_token_usage") if isinstance(info.get("last_token_usage"), dict) else None
                     is_tc = True
         elif t == "token_usage_record":
             pl = obj.get("payload")
@@ -489,6 +865,7 @@ def parse_codex_file(fp):
                 tu = pl["thread_token_usage"]
         if tu is None:
             continue
+
         inp = max(0, int(tu.get("input_tokens") or 0))
         cr = max(0, int(tu.get("cached_input_tokens") or 0))
         cw = max(0, int(tu.get("cache_write_input_tokens") or 0))
@@ -496,238 +873,395 @@ def parse_codex_file(fp):
         tot = max(0, int(tu.get("total_tokens") or (inp + out)))
         nci = max(0, inp - cr - cw)
         vals = (nci, cw, cr, out)
+        tot_tuple = (inp, cr, cw, out, tot)
+
         if is_tc:
+            if tot_tuple != prev_tc_tot_tuple:
+                prev_tc_tot_tuple = tot_tuple
+                if lu is not None:
+                    has_last_tc = True
+                    l_inp = max(0, int(lu.get("input_tokens") or 0))
+                    l_cr = max(0, int(lu.get("cached_input_tokens") or 0))
+                    l_cw = max(0, int(lu.get("cache_write_input_tokens") or 0))
+                    l_out = max(0, int(lu.get("output_tokens") or 0))
+                    l_nci = max(0, l_inp - l_cr - l_cw)
+                    if l_nci or l_cw or l_cr or l_out:
+                        l_vals = (l_nci, l_cw, l_cr, l_out)
+                        ts = obj.get("timestamp")
+                        if isinstance(ts, str) and ts:
+                            key = ("cx_tc", ts, tot_tuple, l_vals)
+                        else:
+                            key = ("cx_tc_fp", rp, tc_step_idx)
+                        merge_max(tc_last_items, key, l_vals)
+                        tc_step_idx += 1
+
             if tc_prev_tot >= 0 and tot < tc_prev_tot and tc_peak is not None:
-                for i in range(4):
-                    tc_sum[i] += tc_peak[i]
+                tc_cum_segs.append((tc_peak_tot, tc_peak))
             tc_peak = vals
+            tc_peak_tot = tot_tuple
             tc_prev_tot = tot
         else:
             if tur_prev_tot >= 0 and tot < tur_prev_tot and tur_peak is not None:
-                for i in range(4):
-                    tur_sum[i] += tur_peak[i]
+                tur_cum_segs.append((tur_peak_tot, tur_peak))
             tur_peak = vals
+            tur_peak_tot = tot_tuple
             tur_prev_tot = tot
 
+    if has_last_tc:
+        return header_ms, tc_last_items
     if tc_peak is not None:
-        for i in range(4):
-            tc_sum[i] += tc_peak[i]
-        return any(tc_sum), tc_sum
+        tc_cum_segs.append((tc_peak_tot, tc_peak))
+        items = {}
+        sid_key = meta_sid or rp
+        for idx, (ptot, pvals) in enumerate(tc_cum_segs):
+            if any(pvals):
+                items[("cx_seg", sid_key, idx, ptot)] = pvals
+        return header_ms, items
     if tur_peak is not None:
-        for i in range(4):
-            tur_sum[i] += tur_peak[i]
-        return any(tur_sum), tur_sum
-    return False, [0, 0, 0, 0]
+        tur_cum_segs.append((tur_peak_tot, tur_peak))
+        items = {}
+        sid_key = meta_sid or rp
+        for idx, (ptot, pvals) in enumerate(tur_cum_segs):
+            if any(pvals):
+                items[("cx_tur", sid_key, idx, ptot)] = pvals
+        return header_ms, items
+    return header_ms, {}
 
-def parse_session_files(expanded):
-    claude_seen = {}
-    agy_seen = {}
-    dsh_seen = {}
-    cb_seen = {}
-    pi_seen = {}
-    codex_tot = [0, 0, 0, 0]
-    has_data = False
+def parse_dsh_file(fp, rp):
+    header_ms = 0
+    items = {}
+    first = True
+    for line in iter_lines_bytes(fp):
+        if first:
+            first = False
+            obj0 = loads_line(line)
+            if isinstance(obj0, dict) and obj0.get("type") == "session":
+                ca = obj0.get("createdAt")
+                if isinstance(ca, (int, float)) and ca > 0:
+                    header_ms = int(ca)
+        if b'"usage"' not in line:
+            continue
+        obj = loads_line(line)
+        if not isinstance(obj, dict):
+            continue
+        t = obj.get("type")
+        if t not in ("assistant/message", "compaction/summary"):
+            continue
+        data = obj.get("data")
+        if not isinstance(data, dict):
+            continue
+        u = data.get("usage")
+        if not isinstance(u, dict):
+            continue
+        nci = max(0, int(u.get("inputTokens") or 0))
+        cw = max(0, int(u.get("cacheWriteTokens") or 0))
+        cr = max(0, int(u.get("cacheReadTokens") or 0))
+        out = max(0, int(u.get("outputTokens") or 0))
+        if not (nci or cw or cr or out):
+            continue
+        if t == "assistant/message":
+            msg = data.get("message")
+            mid = msg.get("id") if isinstance(msg, dict) else None
+            key = ("msg", mid) if isinstance(mid, str) and mid else ("seq", obj.get("time"), obj.get("seq"), nci, cr, out)
+        else:
+            cid = data.get("compactionId")
+            key = ("cmp", cid) if isinstance(cid, str) and cid else ("seq", obj.get("time"), obj.get("seq"), nci, cr, out)
+        merge_max(items, key, (nci, cw, cr, out))
+    return header_ms, items
 
-    for ag, fp, rp, _mt, _sz in expanded:
+def parse_agy_file(fp, rp):
+    items = {}
+    for line in iter_lines_bytes(fp):
+        if b"input_tokens" not in line and b"output_tokens" not in line:
+            continue
+        obj = loads_line(line)
+        if not isinstance(obj, dict):
+            continue
+        if "input_tokens" not in obj and "output_tokens" not in obj:
+            continue
+        nci = max(0, int(obj.get("input_tokens") or 0))
+        cw = max(0, int(obj.get("cache_creation_tokens") or obj.get("cache_write_tokens") or 0))
+        cr = max(0, int(obj.get("cache_read_tokens") or 0))
+        out = max(0, int(obj.get("output_tokens") or 0))
+        if not (nci or cw or cr or out):
+            continue
+        rid = obj.get("response_id")
+        if isinstance(rid, str) and rid:
+            key = ("rid", rid)
+        elif obj.get("created_at"):
+            key = ("ts", str(obj.get("created_at")), obj.get("step_index"), obj.get("type"), nci, cr, out)
+        else:
+            key = ("fp", rp, obj.get("step_index"), obj.get("type"), nci, cr, out)
+        merge_max(items, key, (nci, cw, cr, out))
+    return 0, items
+
+def parse_cb_file(fp, rp):
+    header_ms = 0
+    items = {}
+    for line in iter_lines_bytes(fp):
+        if header_ms == 0 and b'"session-meta"' in line:
+            obj0 = loads_line(line)
+            if isinstance(obj0, dict) and obj0.get("type") == "session-meta":
+                ts = obj0.get("timestamp")
+                if isinstance(ts, (int, float)) and ts > 0:
+                    header_ms = int(ts)
+            continue
+        if b"rawUsage" not in line and b'"usage"' not in line:
+            continue
+        obj = loads_line(line)
+        if not isinstance(obj, dict):
+            continue
+        pd = obj.get("providerData")
+        if not isinstance(pd, dict):
+            continue
+        ru = pd.get("rawUsage")
+        pu = pd.get("usage")
+        if isinstance(ru, dict):
+            pt = max(0, int(ru.get("prompt_tokens") or 0))
+            ct = max(0, int(ru.get("completion_tokens") or 0))
+            tt = max(0, int(ru.get("total_tokens") or 0))
+            pdet = ru.get("prompt_tokens_details")
+            pdet_cached = int(pdet.get("cached_tokens") or 0) if isinstance(pdet, dict) else 0
+            cr = max(0, int(ru.get("prompt_cache_hit_tokens") or ru.get("cache_read_input_tokens") or pdet_cached or 0))
+            cw = max(0, int(ru.get("cache_creation_input_tokens") or ru.get("prompt_cache_write_tokens") or 0))
+            miss = ru.get("prompt_cache_miss_tokens")
+            if isinstance(miss, (int, float)) and int(miss) >= 0 and int(miss) + cr == pt:
+                nci = int(miss)
+            elif pt >= cr + cw and (tt == 0 or pt + ct == tt):
+                nci = max(0, pt - cr - cw)
+            else:
+                nci = pt
+            out = ct
+        elif isinstance(pu, dict):
+            pt = max(0, int(pu.get("inputTokens") or 0))
+            out = max(0, int(pu.get("outputTokens") or 0))
+            det = pu.get("inputTokensDetails")
+            cr = sum(max(0, int(d.get("cached_tokens") or 0)) for d in det if isinstance(d, dict)) if isinstance(det, list) else 0
+            cw = 0
+            nci = max(0, pt - cr)
+        else:
+            continue
+        if not (nci or cw or cr or out):
+            continue
+        mid = pd.get("messageId")
+        if isinstance(mid, str) and mid:
+            key = ("mid", mid)
+        elif pd.get("conversationRequestId") is not None and pd.get("stepSeq") is not None:
+            key = ("step", pd.get("conversationRequestId"), pd.get("stepSeq"))
+        else:
+            key = ("id", obj.get("id") or (obj.get("timestamp"), nci, cr, out))
+        merge_max(items, key, (nci, cw, cr, out))
+    return header_ms, items
+
+PARSERS = {
+    "claude": parse_claude_file,
+    "codex": parse_codex_file,
+    "dsh": parse_dsh_file,
+    "antigravity": parse_agy_file,
+    "codebuddy": parse_cb_file,
+}
+
+orca_dirs = get_orca_dirs() if MANIFEST.get("useDefaultRoots", True) else []
+custom_roots = MANIFEST.get("scanRoots") or {}
+cached_fps = MANIFEST.get("cachedAgentFps") or {}
+sessions_spec = MANIFEST.get("sessions") or []
+
+updated_agents = {}
+unchanged_agents = []
+
+for ag in SUPPORTED_AGENTS:
+    owner_by_rp = {}     # rp -> (favId, createdAt)
+    fp_by_rp = {}        # rp -> fp
+    owner_by_nid = {}    # nativeId -> (favId, createdAt)
+
+    # Pass 1: explicit assigned files from session-search.sqlite
+    for s in sessions_spec:
+        fav_id = s.get("favId") or ""
+        created_at = int(s.get("createdAt") or 0)
+        for pair in (s.get("files") or []):
+            if not isinstance(pair, list) or len(pair) != 2:
+                continue
+            fag, raw_fp = str(pair[0] or "").lower(), str(pair[1] or "")
+            if fag != ag or not raw_fp or "#orca-journal:" in raw_fp:
+                continue
+            fp = normalize_agent_file_path(ag, raw_fp)
+            if not os.path.isfile(fp):
+                continue
+            try:
+                rp = os.path.realpath(fp)
+            except OSError:
+                continue
+            fp_by_rp.setdefault(rp, fp)
+            if rp not in owner_by_rp:
+                owner_by_rp[rp] = (fav_id, created_at)
+            # Attach Claude subagents/*.jsonl to the same session owner
+            if ag == "claude" and fp.endswith(".jsonl"):
+                sdir = fp[:-6] + "/subagents"
+                if os.path.isdir(sdir):
+                    for sf in sorted(glob.glob(os.path.join(sdir, "*.jsonl"))):
+                        if not os.path.isfile(sf):
+                            continue
+                        try:
+                            srp = os.path.realpath(sf)
+                        except OSError:
+                            continue
+                        fp_by_rp.setdefault(srp, sf)
+                        if srp not in owner_by_rp:
+                            owner_by_rp[srp] = (fav_id, created_at)
+
+    # Pass 2: native ID fallback map (primary IDs first, then secondary/chain IDs)
+    for id_field in ("primaryIds", "secondaryIds"):
+        for s in sessions_spec:
+            s_ag = str(s.get("agent") or "").lower()
+            is_grp = bool(s.get("isGroup"))
+            if not is_grp and s_ag != ag:
+                continue
+            fav_id = s.get("favId") or ""
+            created_at = int(s.get("createdAt") or 0)
+            for nid in (s.get(id_field) or []):
+                if isinstance(nid, str) and nid and nid not in owner_by_nid:
+                    owner_by_nid[nid] = (fav_id, created_at)
+
+    # Pass 3: full-host disk discovery for this agent
+    roots = []
+    if MANIFEST.get("useDefaultRoots", True):
+        roots.extend(default_roots_for_agent(ag, orca_dirs))
+    extra = custom_roots.get(ag)
+    if isinstance(extra, list):
+        for r in extra:
+            if isinstance(r, str) and r and os.path.isdir(r):
+                roots.append(r)
+
+    for root in roots:
+        for dfp in discover_files_in_root(ag, root):
+            if not os.path.isfile(dfp):
+                continue
+            try:
+                rp = os.path.realpath(dfp)
+            except OSError:
+                continue
+            fp_by_rp.setdefault(rp, dfp)
+            if rp not in owner_by_rp:
+                matched = None
+                for nid in infer_native_ids(ag, dfp):
+                    if nid in owner_by_nid:
+                        matched = owner_by_nid[nid]
+                        break
+                owner_by_rp[rp] = matched if matched is not None else ("__other__", 0)
+
+    # Pass 4: stat all files and compute per-(host, agent) fingerprint
+    file_records = []  # (rp, fp, owner_id, created_hint, mtime_ms, btime_ms, size)
+    for rp in sorted(fp_by_rp.keys()):
+        fp = fp_by_rp[rp]
         try:
-            if ag == "claude":
-                for line in iter_lines_bytes(fp):
-                    if b'"usage"' not in line or b'"assistant"' not in line:
-                        continue
-                    obj = loads_line(line)
-                    if not isinstance(obj, dict) or obj.get("type") != "assistant":
-                        continue
-                    m = obj.get("message")
-                    if not isinstance(m, dict):
-                        continue
-                    u = m.get("usage")
-                    if not isinstance(u, dict):
-                        continue
-                    nci = max(0, int(u.get("input_tokens") or 0))
-                    cw = max(0, int(u.get("cache_creation_input_tokens") or 0))
-                    cr = max(0, int(u.get("cache_read_input_tokens") or 0))
-                    out = max(0, int(u.get("output_tokens") or 0))
-                    if not (nci or cw or cr or out):
-                        continue
-                    key = m.get("id") or obj.get("requestId") or obj.get("uuid")
-                    if not key:
-                        key = (rp, obj.get("timestamp"), nci, cw, cr, out)
-                    has_data = True
-                    merge_max(claude_seen, key, (nci, cw, cr, out))
+            st = os.stat(fp)
+        except OSError:
+            continue
+        owner_id, created_hint = owner_by_rp.get(rp, ("__other__", 0))
+        mtime_ms = int(getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9)) // 1_000_000)
+        btime_raw = getattr(st, "st_birthtime_ns", None)
+        if btime_raw is None:
+            bt_sec = getattr(st, "st_birthtime", None)
+            btime_ms = int(bt_sec * 1000) if bt_sec and bt_sec > 0 else 0
+        else:
+            btime_ms = int(btime_raw // 1_000_000) if btime_raw > 0 else 0
+        file_records.append((rp, fp, owner_id, created_hint, mtime_ms, btime_ms, int(st.st_size)))
 
-            elif ag == "codex":
-                ok_cx, vals = parse_codex_file(fp)
-                if ok_cx:
-                    has_data = True
-                    for i in range(4):
-                        codex_tot[i] += vals[i]
+    sig_payload = [
+        PARSER_VERSION,
+        ag,
+        [[rp, mt, sz, ow, ch] for rp, _fp, ow, ch, mt, _bt, sz in file_records],
+    ]
+    agent_fp = hashlib.sha1(
+        json.dumps(sig_payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    ).hexdigest()[:20]
 
-            elif ag == "antigravity":
-                for line in iter_lines_bytes(fp):
-                    if b"input_tokens" not in line and b"output_tokens" not in line:
-                        continue
-                    obj = loads_line(line)
-                    if not isinstance(obj, dict):
-                        continue
-                    if "input_tokens" not in obj and "output_tokens" not in obj:
-                        continue
-                    nci = max(0, int(obj.get("input_tokens") or 0))
-                    cw = max(0, int(obj.get("cache_creation_tokens") or obj.get("cache_write_tokens") or 0))
-                    cr = max(0, int(obj.get("cache_read_tokens") or 0))
-                    out = max(0, int(obj.get("output_tokens") or 0))
-                    if not (nci or cw or cr or out):
-                        continue
-                    has_data = True
-                    rid = obj.get("response_id")
-                    if isinstance(rid, str) and rid:
-                        key = ("rid", rid)
-                    elif obj.get("created_at"):
-                        key = ("ts", str(obj.get("created_at")), obj.get("step_index"), obj.get("type"), nci, cr, out)
-                    else:
-                        key = ("fp", rp, obj.get("step_index"), obj.get("type"), nci, cr, out)
-                    merge_max(agy_seen, key, (nci, cw, cr, out))
+    if cached_fps.get(ag) == agent_fp:
+        unchanged_agents.append(ag)
+        continue
 
-            elif ag == "dsh":
-                for line in iter_lines_bytes(fp):
-                    if b'"usage"' not in line:
-                        continue
-                    obj = loads_line(line)
-                    if not isinstance(obj, dict):
-                        continue
-                    t = obj.get("type")
-                    if t not in ("assistant/message", "compaction/summary"):
-                        continue
-                    data = obj.get("data")
-                    if not isinstance(data, dict):
-                        continue
-                    u = data.get("usage")
-                    if not isinstance(u, dict):
-                        continue
-                    nci = max(0, int(u.get("inputTokens") or 0))
-                    cw = max(0, int(u.get("cacheWriteTokens") or 0))
-                    cr = max(0, int(u.get("cacheReadTokens") or 0))
-                    out = max(0, int(u.get("outputTokens") or 0))
-                    if not (nci or cw or cr or out):
-                        continue
-                    has_data = True
-                    if t == "assistant/message":
-                        msg = data.get("message")
-                        mid = msg.get("id") if isinstance(msg, dict) else None
-                        key = ("msg", mid) if isinstance(mid, str) and mid else ("seq", obj.get("time"), obj.get("seq"), nci, cr, out)
-                    else:
-                        cid = data.get("compactionId")
-                        key = ("cmp", cid) if isinstance(cid, str) and cid else ("seq", obj.get("time"), obj.get("seq"), nci, cr, out)
-                    merge_max(dsh_seen, key, (nci, cw, cr, out))
-
-            elif ag == "codebuddy":
-                for line in iter_lines_bytes(fp):
-                    if b"rawUsage" not in line and b'"usage"' not in line:
-                        continue
-                    obj = loads_line(line)
-                    if not isinstance(obj, dict):
-                        continue
-                    pd = obj.get("providerData")
-                    if not isinstance(pd, dict):
-                        continue
-                    ru = pd.get("rawUsage")
-                    pu = pd.get("usage")
-                    if isinstance(ru, dict):
-                        pt = max(0, int(ru.get("prompt_tokens") or 0))
-                        ct = max(0, int(ru.get("completion_tokens") or 0))
-                        tt = max(0, int(ru.get("total_tokens") or 0))
-                        pdet = ru.get("prompt_tokens_details")
-                        pdet_cached = int(pdet.get("cached_tokens") or 0) if isinstance(pdet, dict) else 0
-                        cr = max(0, int(ru.get("prompt_cache_hit_tokens") or ru.get("cache_read_input_tokens") or pdet_cached or 0))
-                        cw = max(0, int(ru.get("cache_creation_input_tokens") or ru.get("prompt_cache_write_tokens") or 0))
-                        miss = ru.get("prompt_cache_miss_tokens")
-                        if isinstance(miss, (int, float)) and int(miss) >= 0 and int(miss) + cr == pt:
-                            nci = int(miss)
-                        elif pt >= cr + cw and (tt == 0 or pt + ct == tt):
-                            nci = max(0, pt - cr - cw)
-                        else:
-                            nci = pt
-                        out = ct
-                    elif isinstance(pu, dict):
-                        pt = max(0, int(pu.get("inputTokens") or 0))
-                        out = max(0, int(pu.get("outputTokens") or 0))
-                        det = pu.get("inputTokensDetails")
-                        cr = sum(max(0, int(d.get("cached_tokens") or 0)) for d in det if isinstance(d, dict)) if isinstance(det, list) else 0
-                        cw = 0
-                        nci = max(0, pt - cr)
-                    else:
-                        continue
-                    if not (nci or cw or cr or out):
-                        continue
-                    has_data = True
-                    mid = pd.get("messageId")
-                    if isinstance(mid, str) and mid:
-                        key = ("mid", mid)
-                    elif pd.get("conversationRequestId") is not None and pd.get("stepSeq") is not None:
-                        key = ("step", pd.get("conversationRequestId"), pd.get("stepSeq"))
-                    else:
-                        key = ("id", obj.get("id") or (obj.get("timestamp"), nci, cr, out))
-                    merge_max(cb_seen, key, (nci, cw, cr, out))
-
-            elif ag == "pi":
-                for line in iter_lines_bytes(fp):
-                    if b'"usage"' not in line:
-                        continue
-                    obj = loads_line(line)
-                    if not isinstance(obj, dict) or obj.get("type") != "message":
-                        continue
-                    m = obj.get("message")
-                    if not isinstance(m, dict) or m.get("role") != "assistant":
-                        continue
-                    u = m.get("usage")
-                    if not isinstance(u, dict):
-                        continue
-                    nci = max(0, int(u.get("input") or 0))
-                    cw = max(0, int(u.get("cacheWrite") or 0))
-                    cr = max(0, int(u.get("cacheRead") or 0))
-                    out = max(0, int(u.get("output") or 0))
-                    if not (nci or cw or cr or out):
-                        continue
-                    has_data = True
-                    key = obj.get("id") or (obj.get("timestamp"), nci, cr, out)
-                    merge_max(pi_seen, key, (nci, cw, cr, out))
+    # Pass 5: parse each file once, sort earliest-first, then globally dedup across the entire host for this agent
+    parser_fn = PARSERS[ag]
+    parsed_files = []  # (origin_ms, created_tie, mtime_ms, rp, owner_id, items)
+    for rp, fp, owner_id, created_hint, mtime_ms, btime_ms, _sz in file_records:
+        try:
+            header_ms, items = parser_fn(fp, rp)
         except Exception:
             continue
+        if not items:
+            continue
+        if header_ms > 0:
+            origin_ms = header_ms
+        else:
+            origin_ms = min(btime_ms, mtime_ms) if btime_ms > 0 else mtime_ms
+        created_tie = created_hint if created_hint > 0 else 10**18
+        parsed_files.append((origin_ms, created_tie, mtime_ms, rp, owner_id, items))
 
-    tot = [codex_tot[0], codex_tot[1], codex_tot[2], codex_tot[3]]
-    for store in (claude_seen, agy_seen, dsh_seen, cb_seen, pi_seen):
-        for vals in store.values():
+    parsed_files.sort(key=lambda x: (x[0], x[1], x[2], x[3]))
+
+    global_owner = {}
+    global_owner_rp = {}
+    global_vals = {}
+    for _om, _ct, _mt, rp, owner_id, items in parsed_files:
+        for k, vals in items.items():
+            if k not in global_owner:
+                global_owner[k] = owner_id
+                global_owner_rp[k] = rp
+                global_vals[k] = vals
+            else:
+                prev = global_vals[k]
+                global_vals[k] = (
+                    max(prev[0], vals[0]),
+                    max(prev[1], vals[1]),
+                    max(prev[2], vals[2]),
+                    max(prev[3], vals[3]),
+                )
+
+    by_session = {}
+    unlisted = [0, 0, 0, 0]
+    unlisted_rps = set()
+
+    for k, vals in global_vals.items():
+        ow = global_owner[k]
+        if ow == "__other__":
             for i in range(4):
-                tot[i] += vals[i]
-    return has_data, tot[0], tot[1], tot[2], tot[3]
+                unlisted[i] += vals[i]
+            unlisted_rps.add(global_owner_rp[k])
+        else:
+            acc = by_session.get(ow)
+            if acc is None:
+                by_session[ow] = [vals[0], vals[1], vals[2], vals[3]]
+            else:
+                for i in range(4):
+                    acc[i] += vals[i]
 
-updated = {}
-unchanged = []
-
-for fav_id, spec in MANIFEST.items():
-    raw_files = spec.get("files") if isinstance(spec, dict) else None
-    cached_fp = spec.get("cachedFp") if isinstance(spec, dict) else None
-    expanded = expand_session_files(raw_files or [])
-    fp = compute_fingerprint(expanded)
-    if cached_fp is not None and fp == cached_fp:
-        unchanged.append(fav_id)
-        continue
-    if not expanded:
-        updated[fav_id] = {"fp": "", "hasData": False, "nci": 0, "cw": 0, "cr": 0, "out": 0}
-        continue
-    has_data, nci, cw, cr, out = parse_session_files(expanded)
-    updated[fav_id] = {
-        "fp": fp,
-        "hasData": bool(has_data),
-        "nci": int(nci),
-        "cw": int(cw),
-        "cr": int(cr),
-        "out": int(out),
+    by_session_out = {
+        fav_id: {"nci": int(v[0]), "cw": int(v[1]), "cr": int(v[2]), "out": int(v[3])}
+        for fav_id, v in by_session.items()
+        if any(v)
+    }
+    unlisted_out = (
+        {"nci": int(unlisted[0]), "cw": int(unlisted[1]), "cr": int(unlisted[2]), "out": int(unlisted[3])}
+        if any(unlisted)
+        else None
+    )
+    updated_agents[ag] = {
+        "fp": agent_fp,
+        "bySession": by_session_out,
+        "unlisted": unlisted_out,
+        "unlistedFileCount": len(unlisted_rps) if unlisted_out is not None else 0,
     }
 
-print(json.dumps({"ok": True, "updated": updated, "unchanged": unchanged}, separators=(",", ":"), ensure_ascii=False))
+print(
+    json.dumps(
+        {"ok": True, "updated": updated_agents, "unchanged": unchanged_agents},
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+)
 `
 
-export function buildTokenScanScript(manifest: Record<string, TokenScanManifestEntry>): string {
+export function buildTokenScanScript(manifest: HostTokenScanManifest): string {
   const manifestB64 = Buffer.from(JSON.stringify(manifest), 'utf8').toString('base64')
   return PY_SCAN_TOKENS_BODY.replace('__PARSER_VERSION__', String(TOKEN_PARSER_VERSION)).replace(
     '__MANIFEST_B64__',
@@ -737,71 +1271,98 @@ export function buildTokenScanScript(manifest: Record<string, TokenScanManifestE
 
 export interface HostTokenScanResult {
   ok: boolean
-  entries: Record<string, StoredTokenCacheEntry>
-  updatedCount: number
-  unchangedCount: number
+  /** Keyed by `${host.key}::${agent}` */
+  hostAgents: Record<string, StoredHostAgentCache>
+  updatedAgents: number
+  unchangedAgents: number
   error?: string
 }
 
+export interface ScanHostTokenOptions {
+  timeoutMs?: number
+  /** Custom roots per agent (primarily for isolated unit tests) */
+  scanRoots?: Partial<Record<string, string[]>>
+  /** Set false in tests to avoid scanning the developer's real home directories */
+  useDefaultRoots?: boolean
+  /** Optional explicit Orca data dir override */
+  orcaDir?: string
+}
+
 /**
- * Incrementally scans transcript files on a local or paired remote host.
- * Unchanged sessions (matching file realpath + mtime_ms + size + parser version) are skipped
- * without reading their transcripts; remote hosts run parsing locally over SSH and transfer
- * only the compact JSON delta.
+ * Incrementally scans ALL transcript files on a local or paired remote host for each supported
+ * agent, applying host-wide per-agent global message deduplication and attributing duplicate
+ * messages to their earliest session or file.
  */
 export async function scanHostTokenStats(
   host: HostInfo,
   sessions: ReadonlyArray<SessionRecord>,
   sessionFiles: ReadonlyMap<string, TranscriptFileRef[]>,
-  existingCache: Readonly<Record<string, StoredTokenCacheEntry | undefined>>,
-  opts?: { timeoutMs?: number },
+  existingHostAgents: Readonly<Record<string, StoredHostAgentCache | undefined>>,
+  opts?: ScanHostTokenOptions,
 ): Promise<HostTokenScanResult> {
   const sshAlias = host.kind === 'local' ? null : resolveSshAliasForHost(host.label)
   if (host.kind !== 'local' && !sshAlias) {
     return {
       ok: false,
-      entries: {},
-      updatedCount: 0,
-      unchangedCount: 0,
+      hostAgents: {},
+      updatedAgents: 0,
+      unchangedAgents: 0,
       error: `未找到 ${host.label} 的 SSH 别名`,
     }
   }
 
-  const manifest: Record<string, TokenScanManifestEntry> = {}
-  const entries: Record<string, StoredTokenCacheEntry> = {}
-
-  for (const s of sessions) {
-    const refs = sessionFiles.get(s.favoriteId) ?? []
-    if (refs.length === 0) {
-      entries[s.favoriteId] = { fp: '', hasData: false, nci: 0, cw: 0, cr: 0, out: 0 }
-      continue
-    }
-    const cached = existingCache[s.favoriteId]
-    manifest[s.favoriteId] = {
-      files: refs.map((r) => [r.agent, r.filePath]),
-      cachedFp: cached ? cached.fp : null,
-    }
+  const cachedAgentFps: Record<string, string> = {}
+  for (const ag of STATS_SUPPORTED_AGENTS) {
+    const prev = existingHostAgents[`${host.key}::${ag}`]
+    if (prev?.fp) cachedAgentFps[ag] = prev.fp
   }
 
-  if (Object.keys(manifest).length === 0) {
-    return { ok: true, entries, updatedCount: 0, unchangedCount: 0 }
+  const manifestSessions: HostTokenScanManifestSession[] = []
+  for (const s of sessions) {
+    if (isStatsExcludedAgent(s.agent)) continue
+    const refs = sessionFiles.get(s.favoriteId) ?? []
+    const primaryIds = [
+      ...(s.orcaSessionId ? [s.resumableSessionId] : [s.resumableSessionId, s.sessionId]),
+    ].filter((id): id is string => typeof id === 'string' && id.length > 0)
+    const secondaryIds = [s.sessionId, s.orcaSessionId, ...(s.chainIds ?? [])].filter(
+      (id): id is string => typeof id === 'string' && id.length > 0 && !primaryIds.includes(id),
+    )
+    manifestSessions.push({
+      favId: s.favoriteId,
+      agent: String(s.agent || '').toLowerCase(),
+      isGroup: isGroupHistorySession(s.sessionId),
+      createdAt: s.createdAt && s.createdAt > 0 ? Math.round(s.createdAt) : 0,
+      primaryIds,
+      secondaryIds,
+      files: refs
+        .filter((r) => !isStatsExcludedAgent(r.agent))
+        .map((r) => [r.agent, r.filePath]),
+    })
+  }
+
+  const manifest: HostTokenScanManifest = {
+    orcaDir: opts?.orcaDir ?? (host.kind === 'local' ? resolveLocalOrcaDataDir() : ''),
+    useDefaultRoots: opts?.useDefaultRoots !== false,
+    scanRoots: opts?.scanRoots,
+    cachedAgentFps,
+    sessions: manifestSessions,
   }
 
   const script = buildTokenScanScript(manifest)
-  const run = await runPythonScript(script, [], sshAlias, opts?.timeoutMs ?? 45_000)
+  const run = await runPythonScript(script, [], sshAlias, opts?.timeoutMs ?? 60_000)
   if (!run.ok) {
     return {
       ok: false,
-      entries: {},
-      updatedCount: 0,
-      unchangedCount: 0,
+      hostAgents: {},
+      updatedAgents: 0,
+      unchangedAgents: 0,
       error: run.error || `扫描 ${host.label} token 用量失败`,
     }
   }
 
   let parsed: {
     ok?: boolean
-    updated?: Record<string, Partial<StoredTokenCacheEntry>>
+    updated?: Record<string, Partial<StoredHostAgentCache>>
     unchanged?: string[]
   }
   try {
@@ -809,9 +1370,9 @@ export async function scanHostTokenStats(
   } catch {
     return {
       ok: false,
-      entries: {},
-      updatedCount: 0,
-      unchangedCount: 0,
+      hostAgents: {},
+      updatedAgents: 0,
+      unchangedAgents: 0,
       error: `解析 ${host.label} token 统计结果失败`,
     }
   }
@@ -819,35 +1380,43 @@ export async function scanHostTokenStats(
   if (!parsed?.ok) {
     return {
       ok: false,
-      entries: {},
-      updatedCount: 0,
-      unchangedCount: 0,
+      hostAgents: {},
+      updatedAgents: 0,
+      unchangedAgents: 0,
       error: `扫描 ${host.label} token 用量未返回有效结果`,
     }
   }
 
-  let unchangedCount = 0
-  for (const favId of parsed.unchanged ?? []) {
-    const prev = existingCache[favId]
+  const hostAgents: Record<string, StoredHostAgentCache> = {}
+  let unchangedAgents = 0
+  for (const ag of parsed.unchanged ?? []) {
+    const key = `${host.key}::${ag}`
+    const prev = existingHostAgents[key]
     if (prev) {
-      entries[favId] = prev
-      unchangedCount += 1
+      hostAgents[key] = prev
+      unchangedAgents += 1
     }
   }
 
-  let updatedCount = 0
-  for (const [favId, raw] of Object.entries(parsed.updated ?? {})) {
-    if (!raw || typeof raw !== 'object') continue
-    entries[favId] = {
+  let updatedAgents = 0
+  for (const [ag, raw] of Object.entries(parsed.updated ?? {})) {
+    if (!raw || typeof raw !== 'object' || isStatsExcludedAgent(ag)) continue
+    const bySession: Record<string, StoredTokenNumbers> = {}
+    if (raw.bySession && typeof raw.bySession === 'object') {
+      for (const [favId, rawNums] of Object.entries(raw.bySession)) {
+        const nums = sanitizeNumbers(rawNums)
+        if (favId && nums) bySession[favId] = nums
+      }
+    }
+    const unlisted = sanitizeNumbers(raw.unlisted)
+    hostAgents[`${host.key}::${ag}`] = {
       fp: typeof raw.fp === 'string' ? raw.fp : '',
-      hasData: raw.hasData === true,
-      nci: sanitizeCount(raw.nci),
-      cw: sanitizeCount(raw.cw),
-      cr: sanitizeCount(raw.cr),
-      out: sanitizeCount(raw.out),
+      bySession,
+      unlisted,
+      unlistedFileCount: unlisted ? sanitizeCount(raw.unlistedFileCount) : 0,
     }
-    updatedCount += 1
+    updatedAgents += 1
   }
 
-  return { ok: true, entries, updatedCount, unchangedCount }
+  return { ok: true, hostAgents, updatedAgents, unchangedAgents }
 }

@@ -1059,6 +1059,35 @@
         text-overflow: ellipsis;
       }
 
+      .stats-group-nodata {
+        font-size: 10.5px;
+        font-weight: 400;
+        line-height: 1.35;
+        color: var(--fg-muted);
+      }
+
+      .stats-flat-nodata {
+        padding: 5px 12px;
+        border-bottom: 1px solid var(--border);
+        background: var(--section-bg);
+        font-size: 11px;
+        line-height: 1.4;
+        color: var(--fg-muted);
+      }
+
+      .stats-other-card {
+        padding: 9px 12px;
+        border-bottom: 1px solid var(--border);
+        background: var(--bg);
+      }
+
+      .stats-other-title {
+        font-size: 12.5px;
+        font-weight: 500;
+        line-height: 1.4;
+        color: var(--fg-muted);
+      }
+
       .card-tokens {
         display: flex;
         flex-direction: column;
@@ -1272,6 +1301,7 @@
           historyGroupExpansion: new Map(),
           searchGroupExpansion: new Map(),
           tokenStatsById: {},
+          tokenUnlistedByHostAgent: {},
           statsScanning: false,
           statsLoaded: false,
           statsDirty: true,
@@ -1611,7 +1641,7 @@
             state.selectedView === 'favorites'
               ? state.favorites
               : state.selectedView === 'stats'
-                ? state.historySessions
+                ? state.historySessions.filter((s) => !isStatsExcludedAgent(s.agent))
                 : getVisibleHistoryBase()
 
           els.serverBar.innerHTML = hostItems
@@ -1667,13 +1697,18 @@
             .join('')
         }
 
-        function formatBillionTokens(tokens) {
+        function isStatsExcludedAgent(agent) {
+          return String(agent || '').trim().toLowerCase() === 'pi'
+        }
+
+        function formatBillionTokens(tokens, billionDecimals) {
           if (typeof tokens !== 'number' || !Number.isFinite(tokens) || tokens <= 0) return '0 B'
-          const b = tokens / 1e9
-          if (tokens >= 1000000) return b.toFixed(4) + ' B'
-          if (tokens >= 100000) return b.toFixed(5) + ' B'
-          if (tokens >= 1000) return b.toFixed(6) + ' B'
-          return '<0.000001 B'
+          if (tokens >= 10000000) {
+            const dec = billionDecimals === 2 ? 2 : 4
+            return (tokens / 1e9).toFixed(dec) + ' B'
+          }
+          if (tokens < 5000) return '<0.01 M'
+          return (tokens / 1e6).toFixed(2) + ' M'
         }
 
         function formatExactTokens(tokens) {
@@ -1730,41 +1765,107 @@
           }
         }
 
-        function sumUsageList(sessions) {
+        function combineUsageObjects(usages) {
           let nci = 0
           let cw = 0
           let cr = 0
           let out = 0
-          let withData = 0
-          for (const s of sessions) {
-            const entry = state.tokenStatsById[s.favoriteId]
-            const u = entry && entry.hasData ? entry.usage : null
-            if (!u) continue
-            withData += 1
+          let count = 0
+          for (const u of usages) {
+            if (!u || !(u.totalTokens > 0)) continue
+            count += 1
             nci += u.nonCachedInputTokens || 0
             cw += u.cacheWriteTokens || 0
             cr += u.cacheReadTokens || 0
             out += u.outputTokens || 0
           }
-          if (withData === 0) {
-            return { usage: null, withDataCount: 0, totalCount: sessions.length }
-          }
+          if (count === 0) return null
           const inputTokens = nci + cw
           const totalTokens = inputTokens + cr + out
           const denom = inputTokens + cr
           return {
-            usage: {
-              nonCachedInputTokens: nci,
-              cacheWriteTokens: cw,
-              cacheReadTokens: cr,
-              outputTokens: out,
-              inputTokens,
-              totalTokens,
-              cacheHitRate: denom > 0 ? cr / denom : null,
-            },
-            withDataCount: withData,
-            totalCount: sessions.length,
+            nonCachedInputTokens: nci,
+            cacheWriteTokens: cw,
+            cacheReadTokens: cr,
+            outputTokens: out,
+            inputTokens,
+            totalTokens,
+            cacheHitRate: denom > 0 ? cr / denom : null,
           }
+        }
+
+        function getScopedUnlistedByAgent() {
+          const accByAgent = new Map()
+          const entries = Object.values(state.tokenUnlistedByHostAgent || {})
+          for (const item of entries) {
+            if (!item || !item.usage || !(item.usage.totalTokens > 0)) continue
+            if (state.selectedHost !== 'all' && item.hostKey !== state.selectedHost) continue
+            const ag = String(item.agent || '').toLowerCase()
+            if (!ag || isStatsExcludedAgent(ag)) continue
+            const prev = accByAgent.get(ag) || { usages: [], fileCount: 0 }
+            prev.usages.push(item.usage)
+            prev.fileCount += item.fileCount || 0
+            accByAgent.set(ag, prev)
+          }
+          const out = new Map()
+          for (const [ag, info] of accByAgent.entries()) {
+            const combined = combineUsageObjects(info.usages)
+            if (combined) out.set(ag, { agent: ag, usage: combined, fileCount: info.fileCount })
+          }
+          return out
+        }
+
+        function renderOtherBucketCard(agentKey, bucket, showAgentName) {
+          const u = bucket.usage
+          const tips = buildUsageTooltips(u)
+          const infoParts = []
+          if (showAgentName) infoParts.push('<span>' + escapeHtml(shortAgentLabel(agentKey)) + '</span>')
+          if (bucket.fileCount > 0) {
+            infoParts.push('<span class="num">' + bucket.fileCount + ' 份记录</span>')
+          }
+          return (
+            '<article class="stats-other-card" data-stats-other-agent="' +
+            escapeHtml(agentKey) +
+            '">' +
+            '<div class="stats-other-title">其他（worker、自动化、已归档等，未在历史中列出）</div>' +
+            '<div class="card-tokens">' +
+            '<div class="card-tokens-main">' +
+            '<span class="card-tokens-total num" title="' +
+            escapeHtml(tips.total) +
+            '">' +
+            escapeHtml(formatBillionTokens(u.totalTokens)) +
+            '</span>' +
+            '<span class="card-tokens-hit num" title="' +
+            escapeHtml(tips.hit) +
+            '">命中 ' +
+            escapeHtml(formatCacheHitRate(u.cacheHitRate)) +
+            '</span>' +
+            '</div>' +
+            '<div class="card-tokens-sub num">' +
+            '<span title="' +
+            escapeHtml(tips.input) +
+            '">输入 ' +
+            escapeHtml(formatBillionTokens(u.inputTokens)) +
+            '</span>' +
+            '<span class="sep">·</span>' +
+            '<span title="' +
+            escapeHtml(tips.cache) +
+            '">缓存 ' +
+            escapeHtml(formatBillionTokens(u.cacheReadTokens)) +
+            '</span>' +
+            '<span class="sep">·</span>' +
+            '<span title="' +
+            escapeHtml(tips.output) +
+            '">输出 ' +
+            escapeHtml(formatBillionTokens(u.outputTokens)) +
+            '</span>' +
+            '</div>' +
+            '</div>' +
+            (infoParts.length > 0
+              ? '<div class="card-info">' + infoParts.join('<span class="sep">·</span>') + '</div>'
+              : '') +
+            '</article>'
+          )
         }
 
         function sortSessionsByTokens(sessions, dir) {
@@ -2228,18 +2329,33 @@
 
           if (state.selectedView === 'stats') {
             const trimmed = state.query.trim()
-            const filtered = state.historySessions.filter((s) =>
-              matchesFilter(s, state.selectedHost, trimmed),
+            const filtered = state.historySessions.filter(
+              (s) => !isStatsExcludedAgent(s.agent) && matchesFilter(s, state.selectedHost, trimmed),
             )
-            const summary = sumUsageList(filtered)
-            const u = summary.usage
+            const unlistedMap = trimmed ? new Map() : getScopedUnlistedByAgent()
+
+            const withDataSessions = []
+            let noDataSessionCount = 0
+            for (const s of filtered) {
+              const entry = state.tokenStatsById[s.favoriteId]
+              if (entry && entry.hasData && entry.usage && entry.usage.totalTokens > 0) {
+                withDataSessions.push(s)
+              } else if (entry || !state.statsScanning) {
+                noDataSessionCount += 1
+              }
+            }
+
+            const grandUsageParts = withDataSessions.map((s) => state.tokenStatsById[s.favoriteId].usage)
+            for (const b of unlistedMap.values()) grandUsageParts.push(b.usage)
+            const u = combineUsageObjects(grandUsageParts)
             const tips = u ? buildUsageTooltips(u) : null
 
+            const hasUnlisted = unlistedMap.size > 0
             const coverageText = state.statsScanning
-              ? '统计中… ' + summary.withDataCount + '/' + summary.totalCount
-              : summary.withDataCount === summary.totalCount
-                ? summary.totalCount + ' 个会话'
-                : summary.withDataCount + '/' + summary.totalCount + ' 有数据'
+              ? '统计中…'
+              : hasUnlisted
+                ? withDataSessions.length + ' 个历史会话 + 其他'
+                : withDataSessions.length + ' 个会话'
 
             const summaryHtml =
               '<section class="stats-summary" aria-label="Token 用量合计">' +
@@ -2247,7 +2363,11 @@
               '<span class="stats-total num"' +
               (tips ? ' title="' + escapeHtml(tips.total) + '"' : '') +
               '>' +
-              (u ? escapeHtml(formatBillionTokens(u.totalTokens)) : state.statsScanning ? '统计中…' : '无数据') +
+              (u
+                ? escapeHtml(formatBillionTokens(u.totalTokens, 2))
+                : state.statsScanning
+                  ? '统计中…'
+                  : '无数据') +
               '</span>' +
               '<span class="stats-coverage num">' +
               escapeHtml(coverageText) +
@@ -2275,7 +2395,7 @@
               escapeHtml(u ? formatCacheHitRate(u.cacheHitRate) : '—') +
               '</span></div>' +
               '</div>' +
-              '<div class="stats-note">口径：缓存指命中读取，缓存写入并入输入；命中率 = 缓存 ÷ (输入 + 缓存)；无数据不计入合计。</div>' +
+              '<div class="stats-note">口径：含列表外记录并全局去重；缓存指命中读取，缓存写入并入输入；命中率 = 缓存 ÷ (输入 + 缓存)。</div>' +
               '</section>'
 
             const toolbarHtml =
@@ -2316,7 +2436,7 @@
                   '</div>'
                 : ''
 
-            if (filtered.length === 0) {
+            if (filtered.length === 0 && unlistedMap.size === 0) {
               els.list.innerHTML =
                 summaryHtml +
                 toolbarHtml +
@@ -2326,16 +2446,16 @@
                 (trimmed ? '没有匹配的统计会话' : '暂无可统计的历史会话') +
                 '</div>' +
                 '<div>' +
-                (trimmed ? '换个关键词试试，或切换到「全部」服务器查看。' : '刷新后将自动统计各服务器历史会话的 token 用量。') +
+                (trimmed ? '换个关键词试试，或切换到「全部」服务器查看。' : '刷新后将自动统计各服务器会话的 token 用量。') +
                 '</div>' +
                 '</div>'
               return
             }
 
-            const statsDupKeys = findDuplicateTitleKeys(filtered)
+            const statsDupKeys = findDuplicateTitleKeys(withDataSessions)
 
             if (!state.statsGroupByAgent) {
-              const sorted = sortSessionsByTokens(filtered, state.statsSortDir)
+              const sorted = sortSessionsByTokens(withDataSessions, state.statsSortDir)
               const cardsHtml = sorted
                 .map((s) => {
                   const key = 'stats:' + s.favoriteId
@@ -2350,42 +2470,100 @@
                   })
                 })
                 .join('')
-              els.list.innerHTML = summaryHtml + toolbarHtml + errorHtml + cardsHtml
+              const otherRows = [...unlistedMap.values()]
+                .sort((a, b) =>
+                  state.statsSortDir === 'asc'
+                    ? a.usage.totalTokens - b.usage.totalTokens
+                    : b.usage.totalTokens - a.usage.totalTokens,
+                )
+                .map((b) => renderOtherBucketCard(b.agent, b, true))
+                .join('')
+              const noDataStrip =
+                noDataSessionCount > 0
+                  ? '<div class="stats-flat-nodata num">' + noDataSessionCount + ' 个会话无 token 记录</div>'
+                  : ''
+              els.list.innerHTML = summaryHtml + toolbarHtml + noDataStrip + errorHtml + cardsHtml + otherRows
               return
             }
 
-            const groupMap = new Map()
-            for (const s of filtered) {
-              const ag = String(s.agent || 'other').toLowerCase()
-              if (!groupMap.has(ag)) groupMap.set(ag, [])
-              groupMap.get(ag).push(s)
+            const itemsByAgent = new Map()
+            const noDataByAgent = new Map()
+            const ensureAgent = (ag) => {
+              if (!itemsByAgent.has(ag)) itemsByAgent.set(ag, [])
+              if (!noDataByAgent.has(ag)) noDataByAgent.set(ag, 0)
             }
-            const groups = [...groupMap.entries()]
-              .map(([agentKey, items]) => {
-                const sortedItems = sortSessionsByTokens(items, state.statsSortDir)
-                const sub = sumUsageList(sortedItems)
-                return { agentKey, items: sortedItems, sub }
+
+            for (const s of filtered) {
+              const primaryAgent = String(s.agent || 'other').toLowerCase()
+              if (isStatsExcludedAgent(primaryAgent)) continue
+              const entry = state.tokenStatsById[s.favoriteId]
+              if (entry && entry.hasData && entry.usage && entry.usage.totalTokens > 0) {
+                const breakdown =
+                  entry.byAgent && Object.keys(entry.byAgent).length > 0
+                    ? entry.byAgent
+                    : { [primaryAgent]: entry.usage }
+                let placed = false
+                for (const [agRaw, sliceUsage] of Object.entries(breakdown)) {
+                  const ag = String(agRaw || '').toLowerCase()
+                  if (isStatsExcludedAgent(ag) || !sliceUsage || !(sliceUsage.totalTokens > 0)) continue
+                  ensureAgent(ag)
+                  itemsByAgent.get(ag).push({ session: s, usage: sliceUsage })
+                  placed = true
+                }
+                if (!placed) {
+                  ensureAgent(primaryAgent)
+                  noDataByAgent.set(primaryAgent, (noDataByAgent.get(primaryAgent) || 0) + 1)
+                }
+              } else if (entry || !state.statsScanning) {
+                ensureAgent(primaryAgent)
+                noDataByAgent.set(primaryAgent, (noDataByAgent.get(primaryAgent) || 0) + 1)
+              }
+            }
+
+            for (const ag of unlistedMap.keys()) {
+              ensureAgent(ag)
+            }
+
+            const groups = [...itemsByAgent.entries()]
+              .map(([agentKey, rawItems]) => {
+                const items = [...rawItems].sort((a, b) => {
+                  const diff =
+                    state.statsSortDir === 'asc'
+                      ? a.usage.totalTokens - b.usage.totalTokens
+                      : b.usage.totalTokens - a.usage.totalTokens
+                  if (diff !== 0) return diff
+                  const td = (b.session.updatedAt || 0) - (a.session.updatedAt || 0)
+                  if (td !== 0) return td
+                  return String(a.session.favoriteId || '').localeCompare(String(b.session.favoriteId || ''))
+                })
+                const unlisted = unlistedMap.get(agentKey) || null
+                const parts = items.map((x) => x.usage)
+                if (unlisted) parts.push(unlisted.usage)
+                const usage = combineUsageObjects(parts)
+                const noDataCount = noDataByAgent.get(agentKey) || 0
+                return { agentKey, items, unlisted, usage, noDataCount }
               })
               .sort((a, b) => {
-                const hasA = Boolean(a.sub.usage)
-                const hasB = Boolean(b.sub.usage)
+                const hasA = Boolean(a.usage)
+                const hasB = Boolean(b.usage)
                 if (hasA !== hasB) return hasA ? -1 : 1
                 if (hasA && hasB) {
                   const diff =
                     state.statsSortDir === 'asc'
-                      ? a.sub.usage.totalTokens - b.sub.usage.totalTokens
-                      : b.sub.usage.totalTokens - a.sub.usage.totalTokens
+                      ? a.usage.totalTokens - b.usage.totalTokens
+                      : b.usage.totalTokens - a.usage.totalTokens
                   if (diff !== 0) return diff
                 }
-                if (b.items.length !== a.items.length) return b.items.length - a.items.length
+                const ca = a.items.length + a.noDataCount
+                const cb = b.items.length + b.noDataCount
+                if (cb !== ca) return cb - ca
                 return a.agentKey.localeCompare(b.agentKey)
               })
 
             const defaultExpanded = Boolean(trimmed) || groups.length === 1
             const groupsHtml = groups
-              .map(({ agentKey, items, sub }) => {
+              .map(({ agentKey, items, unlisted, usage: gu, noDataCount }) => {
                 const isOpen = state.statsGroupExpansion.get(agentKey) ?? defaultExpanded
-                const gu = sub.usage
                 const gTips = gu ? buildUsageTooltips(gu) : null
                 const subLine = gu
                   ? '<div class="stats-group-sub">' +
@@ -2412,11 +2590,16 @@
                     '</div>'
                   : ''
 
+                const noDataLine =
+                  noDataCount > 0
+                    ? '<div class="stats-group-nodata num">' + noDataCount + ' 个会话无 token 记录</div>'
+                    : ''
+
                 const cardsHtml = isOpen
                   ? '<div class="agent-group-body">' +
                     items
-                      .map((s) => {
-                        const key = 'stats:' + s.favoriteId
+                      .map(({ session: s, usage: sliceUsage }) => {
+                        const key = 'stats:' + agentKey + ':' + s.favoriteId
                         cardIndex.set(key, { item: s, favoriteId: s.favoriteId, isFavTab: false })
                         return renderCard(key, s, {
                           isFavTab: false,
@@ -2424,17 +2607,19 @@
                           live: liveMap.get(s.favoriteId) || null,
                           showStartTime: statsDupKeys.has(titleDisambigKey(s)),
                           showTokens: true,
-                          tokenEntry: state.tokenStatsById[s.favoriteId] || null,
+                          tokenEntry: { favoriteId: s.favoriteId, hasData: true, usage: sliceUsage },
                         })
                       })
                       .join('') +
+                    (unlisted ? renderOtherBucketCard(agentKey, unlisted, false) : '') +
                     '</div>'
                   : ''
 
-                const countTip =
-                  sub.withDataCount === sub.totalCount
-                    ? sub.totalCount + ' 个会话'
-                    : sub.withDataCount + '/' + sub.totalCount + ' 个会话有数据'
+                const visibleRowCount = items.length + (unlisted ? 1 : 0)
+                const countTipParts = [items.length + ' 个历史会话']
+                if (unlisted) countTipParts.push('含其他未列出记录')
+                if (noDataCount > 0) countTipParts.push(noDataCount + ' 个无 token 记录')
+                const countTip = countTipParts.join(' · ')
 
                 return (
                   '<section class="agent-group">' +
@@ -2458,12 +2643,13 @@
                   '<span class="agent-count-pill num" title="' +
                   escapeHtml(countTip) +
                   '">' +
-                  items.length +
+                  visibleRowCount +
                   '</span>' +
                   ICONS.groupChevron +
                   '</span>' +
                   '</div>' +
                   subLine +
+                  noDataLine +
                   '</button>' +
                   cardsHtml +
                   '</section>'
@@ -2762,11 +2948,16 @@
         function applyTokenStats(snap) {
           if (!snap || typeof snap !== 'object') return
           state.tokenStatsById = snap.bySessionId && typeof snap.bySessionId === 'object' ? snap.bySessionId : {}
+          state.tokenUnlistedByHostAgent =
+            snap.unlistedByHostAgent && typeof snap.unlistedByHostAgent === 'object'
+              ? snap.unlistedByHostAgent
+              : {}
           state.statsScanning = snap.scanning === true
           state.statsHostErrors = snap.hostErrors && typeof snap.hostErrors === 'object' ? snap.hostErrors : {}
           state.statsLoaded = true
           state.statsDirty = false
           if (state.selectedView === 'stats') {
+            renderServerBar()
             renderList()
           }
         }

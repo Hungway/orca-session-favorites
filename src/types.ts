@@ -205,10 +205,22 @@ export interface SessionTokenStatsEntry {
   favoriteId: string
   hasData: boolean
   usage: TokenUsage | null
+  /** Per-agent breakdown when a session spans multiple agents (e.g. Bot group rooms) */
+  byAgent?: Record<string, TokenUsage>
+}
+
+export interface AgentUnlistedStatsEntry {
+  hostKey: string
+  agent: string
+  usage: TokenUsage
+  /** Number of unlisted transcript files contributing non-zero tokens */
+  fileCount: number
 }
 
 export interface TokenStatsSnapshot {
   bySessionId: Record<string, SessionTokenStatsEntry>
+  /** Unlisted host-wide usage (workers, automations, archived, probes, etc.) keyed by `${hostKey}::${agent}` */
+  unlistedByHostAgent: Record<string, AgentUnlistedStatsEntry>
   scanning: boolean
   hostErrors?: Record<string, string>
   updatedAt: number

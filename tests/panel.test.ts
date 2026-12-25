@@ -91,6 +91,7 @@ async function loadPanel(
     searchResults?: unknown[]
     liveSessions?: unknown[]
     tokenStats?: Record<string, unknown>
+    tokenUnlisted?: Record<string, unknown>
     statsScanning?: boolean
   } = {},
 ) {
@@ -116,6 +117,7 @@ async function loadPanel(
       if (method === 'stats.get' || method === 'stats.refresh') {
         return {
           bySessionId: extra.tokenStats ?? {},
+          unlistedByHostAgent: extra.tokenUnlisted ?? {},
           scanning: extra.statsScanning === true,
           hostErrors: {},
           updatedAt: Date.now(),
@@ -416,37 +418,63 @@ describe('panel tabs and token stats view', () => {
   const sSmall = makeHist('s-small', 'local', '本机 Mac', 'codex', '修复小图标偏移', 2_000)
   const sRemote = makeHist('s-rem', 'env:remote-1', 'RemoteBox', 'claude', '远程构建脚本排查', 3_000)
   const sNoData = makeHist('s-none', 'local', '本机 Mac', 'codebuddy', '早期无用量记录会话', 4_000)
+  const sCodexNoData = makeHist('s-cx-none', 'local', '本机 Mac', 'codex', '未产生回复的探针', 4_500)
+  const sPi = makeHist('s-pi', 'env:remote-1', 'RemoteBox', 'pi', 'Pi 单次任务', 5_000)
+
+  const makeUsage = (nci: number, cw: number, cr: number, out: number) => {
+    const inputTokens = nci + cw
+    const totalTokens = inputTokens + cr + out
+    const denom = inputTokens + cr
+    return {
+      nonCachedInputTokens: nci,
+      cacheWriteTokens: cw,
+      cacheReadTokens: cr,
+      outputTokens: out,
+      inputTokens,
+      totalTokens,
+      cacheHitRate: denom > 0 ? cr / denom : null,
+    }
+  }
 
   const usageEntry = (
     favoriteId: string,
+    agent: string,
     nci: number,
     cw: number,
     cr: number,
     out: number,
   ) => {
-    const inputTokens = nci + cw
-    const totalTokens = inputTokens + cr + out
-    const denom = inputTokens + cr
+    const usage = makeUsage(nci, cw, cr, out)
     return {
       favoriteId,
       hasData: true,
-      usage: {
-        nonCachedInputTokens: nci,
-        cacheWriteTokens: cw,
-        cacheReadTokens: cr,
-        outputTokens: out,
-        inputTokens,
-        totalTokens,
-        cacheHitRate: denom > 0 ? cr / denom : null,
-      },
+      usage,
+      byAgent: { [agent]: usage },
     }
   }
 
   const tokenStats = {
-    [sBig.favoriteId]: usageEntry(sBig.favoriteId, 10_000_000, 0, 190_000_000, 2_000_000),
-    [sSmall.favoriteId]: usageEntry(sSmall.favoriteId, 400_000, 0, 3_000_000, 100_000),
-    [sRemote.favoriteId]: usageEntry(sRemote.favoriteId, 100_000, 900_000, 49_000_000, 500_000),
+    [sBig.favoriteId]: usageEntry(sBig.favoriteId, 'codex', 10_000_000, 0, 190_000_000, 2_000_000),
+    [sSmall.favoriteId]: usageEntry(sSmall.favoriteId, 'codex', 400_000, 0, 3_000_000, 100_000),
+    [sRemote.favoriteId]: usageEntry(sRemote.favoriteId, 'claude', 100_000, 900_000, 49_000_000, 500_000),
     [sNoData.favoriteId]: { favoriteId: sNoData.favoriteId, hasData: false, usage: null },
+    [sCodexNoData.favoriteId]: { favoriteId: sCodexNoData.favoriteId, hasData: false, usage: null },
+    [sPi.favoriteId]: usageEntry(sPi.favoriteId, 'pi', 50_000_000, 0, 0, 0),
+  }
+
+  const tokenUnlisted = {
+    'local::codex': {
+      hostKey: 'local',
+      agent: 'codex',
+      usage: makeUsage(4_000_000, 0, 95_000_000, 1_000_000),
+      fileCount: 12,
+    },
+    'env:remote-1::pi': {
+      hostKey: 'env:remote-1',
+      agent: 'pi',
+      usage: makeUsage(10_000_000, 0, 0, 0),
+      fileCount: 1,
+    },
   }
 
   const hosts = [
@@ -472,11 +500,12 @@ describe('panel tabs and token stats view', () => {
     assert.match(els.get('list')!.innerHTML, /⌘⇧D/)
   })
 
-  it('shows scope totals in B with exact hover tooltips, agent subtotals, flat/grouped sorting, and host filtering', async () => {
+  it('shows 2-decimal top grand total, 4-decimal subtotals, M below 0.01 B, unlisted 其他 rows, no-data note, and hides Pi', async () => {
     const { els, requests } = await loadPanel([], {
       hosts,
-      historySessions: [sBig, sSmall, sRemote, sNoData],
+      historySessions: [sBig, sSmall, sRemote, sNoData, sCodexNoData, sPi],
       tokenStats,
+      tokenUnlisted,
     })
     await els.get('viewTabs')!.fire('click', target({ 'data-view': 'stats' }))
     await new Promise((r) => setTimeout(r, 0))
@@ -484,21 +513,35 @@ describe('panel tabs and token stats view', () => {
     assert.equal(requests.filter((r) => r.method === 'stats.get').length, 1)
     const listEl = els.get('list')!
 
-    // Grand total = 202M + 3.5M + 50.5M = 256M = 0.2560 B (sNoData excluded -> 3/4 有数据)
-    assert.match(listEl.innerHTML, /<span class="stats-total num" title="总计：256,000,000 tokens[^"]*">0\.2560 B<\/span>/)
-    assert.match(listEl.innerHTML, /3\/4 有数据/)
-    assert.match(listEl.innerHTML, /口径：缓存指命中读取，缓存写入并入输入/)
+    // Grand total = 202M + 3.5M + 100M (codex unlisted) + 50.5M (claude) = 356M = 0.36 B (Pi excluded!)
+    assert.match(
+      listEl.innerHTML,
+      /<span class="stats-total num" title="总计：356,000,000 tokens[^"]*">0\.36 B<\/span>/,
+    )
+    assert.match(listEl.innerHTML, /3 个历史会话 \+ 其他/)
+    // Output = 2M + 0.1M + 1M + 0.5M = 3.6M -> below 0.01 B -> "3.60 M"
+    assert.match(listEl.innerHTML, />3\.60 M</)
 
-    // Grouped by agent (desc): codex (0.2055 B), claude (0.0505 B), codebuddy (无数据)
+    // Pi must never appear in stats groups or rows
     const groupOrder = [...listEl.innerHTML.matchAll(/data-toggle-stats-group="([^"]+)"/g)].map((m) => m[1])
     assert.deepEqual(groupOrder, ['codex', 'claude', 'codebuddy'])
-    assert.match(listEl.innerHTML, /0\.2055 B/)
+    assert.doesNotMatch(listEl.innerHTML, /Pi 单次任务/)
+    // Subtotals keep 4 decimals: codex = 305.5M -> 0.3055 B; claude = 50.5M -> 0.0505 B
+    assert.match(listEl.innerHTML, /0\.3055 B/)
     assert.match(listEl.innerHTML, /0\.0505 B/)
+    // No-data sessions appear as small text on agent subtotals, never as individual cards
+    assert.match(listEl.innerHTML, /1 个会话无 token 记录/)
+    assert.doesNotMatch(listEl.innerHTML, /早期无用量记录会话/)
+    assert.doesNotMatch(listEl.innerHTML, /未产生回复的探针/)
 
-    // Expand codex group -> desc order: sBig (0.2020 B) then sSmall (0.0035 B)
+    // Expand codex group -> desc order: sBig (0.2020 B), sSmall (3.50 M), plus 其他 (0.1000 B, 12 份记录)
     await listEl.fire('click', target({ 'data-toggle-stats-group': 'codex', 'aria-expanded': 'false' }))
     assert.deepEqual(titles(listEl.innerHTML), ['架构重构与压测', '修复小图标偏移'])
-    assert.match(listEl.innerHTML, /0\.0035 B/)
+    assert.match(listEl.innerHTML, /0\.2020 B/)
+    assert.match(listEl.innerHTML, /3\.50 M/)
+    assert.match(listEl.innerHTML, /其他（worker、自动化、已归档等，未在历史中列出）/)
+    assert.match(listEl.innerHTML, /0\.1000 B/)
+    assert.match(listEl.innerHTML, /12 份记录/)
 
     // Switch sort to asc inside agent groups -> groups flip to claude, codex, codebuddy; codex items flip to sSmall, sBig
     await listEl.fire('click', target({ 'data-stats-sort': 'asc' }))
@@ -506,23 +549,23 @@ describe('panel tabs and token stats view', () => {
     assert.deepEqual(ascGroupOrder, ['claude', 'codex', 'codebuddy'])
     assert.deepEqual(titles(listEl.innerHTML), ['修复小图标偏移', '架构重构与压测'])
 
-    // Switch to flat (不分组) asc -> small -> remote -> big -> no-data last
+    // Switch to flat (不分组) asc -> only sessions with data (no-data hidden into 2-session strip, Pi hidden) + unlisted row
     await listEl.fire('click', target({ 'data-stats-group': 'flat' }))
     assert.deepEqual(titles(listEl.innerHTML), [
       '修复小图标偏移',
       '远程构建脚本排查',
       '架构重构与压测',
-      '早期无用量记录会话',
     ])
-    assert.match(listEl.innerHTML, /card-tokens-empty"[^>]*>无数据<\/div>/)
+    assert.match(listEl.innerHTML, /2 个会话无 token 记录/)
+    assert.match(listEl.innerHTML, /其他（worker、自动化、已归档等，未在历史中列出）/)
+    assert.doesNotMatch(listEl.innerHTML, /早期无用量记录会话/)
 
-    // Switch flat to desc -> big -> remote -> small -> no-data last
+    // Switch flat to desc -> big -> remote -> small
     await listEl.fire('click', target({ 'data-stats-sort': 'desc' }))
     assert.deepEqual(titles(listEl.innerHTML), [
       '架构重构与压测',
       '远程构建脚本排查',
       '修复小图标偏移',
-      '早期无用量记录会话',
     ])
 
     // Clicking a stats card triggers the exact same sessions.jumpHistory request as history cards
@@ -531,9 +574,11 @@ describe('panel tabs and token stats view', () => {
     assert.equal((jump?.params as any)?.title, sRemote.title)
     assert.equal((jump?.params as any)?.hostKey, 'env:remote-1')
 
-    // Host switch to RemoteBox scopes totals to RemoteBox only (0.0505 B)
+    // Host switch to RemoteBox scopes totals to RemoteBox only (0.05 B top total, 0.0505 B card, Pi excluded)
     await els.get('serverBar')!.fire('click', target({ 'data-host': 'env:remote-1' }))
+    assert.match(listEl.innerHTML, />0\.05 B</)
     assert.match(listEl.innerHTML, /0\.0505 B/)
     assert.deepEqual(titles(listEl.innerHTML), ['远程构建脚本排查'])
+    assert.doesNotMatch(listEl.innerHTML, /其他（worker、自动化、已归档等，未在历史中列出）/)
   })
 })

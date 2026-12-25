@@ -8,7 +8,7 @@ import {
 } from './session-store.ts'
 import {
   assignSessionTranscriptFiles,
-  cacheEntryToStatsEntry,
+  buildTokenStatsSnapshot,
   parseStoredTokenCache,
   scanHostTokenStats,
   type StoredTokenCache,
@@ -57,7 +57,6 @@ import type {
   SearchSessionsResponse,
   SessionPreviewResult,
   SessionRecord,
-  SessionTokenStatsEntry,
   TokenStatsSnapshot,
   TranscriptMessage,
   WorkspaceSnapshot,
@@ -66,7 +65,7 @@ import type {
 const PANEL_ID = 'favorites-panel'
 const STORAGE_KEY = 'favorites.v1'
 const HOSTS_CACHE_KEY = 'hosts.v1'
-const TOKEN_CACHE_KEY = 'tokenStatsCache.v1'
+const TOKEN_CACHE_KEY = 'tokenStatsCache.v2'
 const PING_TIMEOUT_MS = 220
 const REOPEN_CONFIRM_MS = 450
 const REFRESH_MIN_INTERVAL_MS = 12_000
@@ -108,7 +107,7 @@ export default function activate(orca: OrcaWorkerApi) {
   let lastUpdatedAt = 0
   let inFlightRefresh: Promise<PanelStateSnapshot> | null = null
   let workingPluginKey: string | null = null
-  let tokenCache: StoredTokenCache = { version: 1, entries: {} }
+  let tokenCache: StoredTokenCache = { version: 2, hostAgents: {} }
   let hostSearchFiles = new Map<string, Map<string, TranscriptFileRef[]>>()
   let hostStoreLoadedOk = new Set<string>()
   let tokenScanInFlight: Promise<void> | null = null
@@ -183,21 +182,11 @@ export default function activate(orca: OrcaWorkerApi) {
   }
 
   function currentTokenStatsSnapshot(): TokenStatsSnapshot {
-    const bySessionId: Record<string, SessionTokenStatsEntry> = {}
-    for (const s of historySessions) {
-      const cached = tokenCache.entries[s.favoriteId]
-      if (cached) {
-        bySessionId[s.favoriteId] = cacheEntryToStatsEntry(s.favoriteId, cached)
-      } else if (!tokenScanning) {
-        bySessionId[s.favoriteId] = { favoriteId: s.favoriteId, hasData: false, usage: null }
-      }
-    }
-    return {
-      bySessionId,
+    return buildTokenStatsSnapshot(historySessions, tokenCache, {
       scanning: tokenScanning,
-      hostErrors: { ...tokenHostErrors },
+      hostErrors: tokenHostErrors,
       updatedAt: tokenStatsUpdatedAt,
-    }
+    })
   }
 
   function refreshTokenStats(reason: string): Promise<void> {
@@ -218,22 +207,27 @@ export default function activate(orca: OrcaWorkerApi) {
             const hostSessions = historySessions.filter((s) => s.hostKey === host.key)
             const filesBySid = hostSearchFiles.get(host.key) ?? new Map<string, TranscriptFileRef[]>()
             const sessionFiles = assignSessionTranscriptFiles(hostSessions, filesBySid)
-            const res = await scanHostTokenStats(host, hostSessions, sessionFiles, tokenCache.entries)
+            const res = await scanHostTokenStats(
+              host,
+              hostSessions,
+              sessionFiles,
+              tokenCache.hostAgents,
+            )
             if (res.ok) {
-              const nextEntries: Record<string, StoredTokenCache['entries'][string]> = {}
+              const nextHostAgents: StoredTokenCache['hostAgents'] = {}
               const prefix = `${host.key}::`
-              for (const [k, v] of Object.entries(tokenCache.entries)) {
-                if (!k.startsWith(prefix)) nextEntries[k] = v
+              for (const [k, v] of Object.entries(tokenCache.hostAgents)) {
+                if (!k.startsWith(prefix)) nextHostAgents[k] = v
               }
-              Object.assign(nextEntries, res.entries)
-              tokenCache = { version: 1, entries: nextEntries }
+              Object.assign(nextHostAgents, res.hostAgents)
+              tokenCache = { version: 2, hostAgents: nextHostAgents }
               delete tokenHostErrors[host.key]
               tokenStatsUpdatedAt = Date.now()
               await orca.storage.set(TOKEN_CACHE_KEY, tokenCache as any).catch((err) => {
                 orca.log(`tokenCache storage.set failed: ${err?.message ?? err}`)
               })
               orca.log(
-                `[${reason}] token stats ${host.label}: updated=${res.updatedCount}, cached=${res.unchangedCount}`,
+                `[${reason}] token stats ${host.label}: updatedAgents=${res.updatedAgents}, cachedAgents=${res.unchangedAgents}`,
               )
               broadcastStatsChanged()
             } else if (res.error) {
