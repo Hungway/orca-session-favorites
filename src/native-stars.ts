@@ -19,7 +19,7 @@ import { randomBytes } from 'node:crypto'
 import { normalizeHostKeyFromWorkspaceHostId } from './model.ts'
 import type { FavoriteItem, SessionRecord } from './types.ts'
 
-export const STAR_VERSION = 1
+export const STAR_VERSION = 2
 export const STAR_CLASS = 'orca-fav-native-star'
 export const META_SELECTOR = '[data-testid="ai-vault-session-metadata"]'
 
@@ -170,10 +170,21 @@ function installStars(
 
   let payload: any = null
   let confirmed = new Set<number>()
+  let knownHosts = new Set<string>()
   const pending = new Map<number, { want: boolean; timer: any }>()
   let scheduled: any = null
   let observer: any = null
   let alive = true
+  let unmatchedStreak = 0
+  let reportedHealth: 'ok' | 'broken' | null = null
+
+  const emit = (msg: any) => {
+    try {
+      console.debug(cfg.marker + JSON.stringify(msg))
+    } catch (_) {
+      // ignore
+    }
+  }
 
   const isFav = (i: number) => (pending.has(i) ? pending.get(i)!.want : confirmed.has(i))
   const ownStars = (meta: any) =>
@@ -229,11 +240,7 @@ function installStars(
     }, 5000)
     pending.set(i, { want, timer })
     paint(btn, want)
-    try {
-      console.debug(cfg.marker + JSON.stringify({ op: 'toggle', id: payload.ids[i], want }))
-    } catch (_) {
-      // ignore
-    }
+    emit({ op: 'toggle', id: payload.ids[i], want })
     schedule()
   }
   const onKey = (e: any) => {
@@ -275,15 +282,26 @@ function installStars(
     if (!alive) return
     try {
       const metas = [...document.querySelectorAll(cfg.meta)]
-      if (metas.length === 0) return
+      if (metas.length === 0) {
+        unmatchedStreak = 0
+        return
+      }
       ensureStyle()
+      let extracted = 0
+      let matched = 0
+      let anyKnownHost = false
       for (const meta of metas as any[]) {
         const s = payload ? sessionOf(meta) : null
+        if (s) {
+          extracted += 1
+          if (knownHosts.has(hostKeyOf(s.hostId))) anyKnownHost = true
+        }
         const i = s ? resolve(payload, hostKeyOf(s.hostId), [s.structuredId, s.sessionId]) : -1
         if (i < 0) {
           clearMeta(meta)
           continue
         }
+        matched += 1
         const stars = ownStars(meta)
         for (const extra of stars.slice(1)) extra.remove()
         let btn = stars[0]
@@ -294,6 +312,30 @@ function installStars(
         if (!meta.hasAttribute(HOST_ATTR)) meta.setAttribute(HOST_ATTR, '')
         if (btn.getAttribute('data-idx') !== String(i)) btn.setAttribute('data-idx', String(i))
         paint(btn, isFav(i))
+      }
+      if (payload && Array.isArray(payload.ids) && payload.ids.length > 0) {
+        if (matched > 0) {
+          unmatchedStreak = 0
+          if (reportedHealth === 'broken') {
+            reportedHealth = 'ok'
+            emit({ op: 'health', ok: true, cards: metas.length, extracted, matched })
+          }
+        } else if (extracted === 0 || anyKnownHost) {
+          unmatchedStreak += 1
+          if (unmatchedStreak >= 3 && reportedHealth !== 'broken') {
+            reportedHealth = 'broken'
+            emit({
+              op: 'health',
+              ok: false,
+              cards: metas.length,
+              extracted,
+              matched,
+              reason: extracted === 0 ? 'card-session-unreadable' : 'card-session-unmatched',
+            })
+          }
+        } else {
+          unmatchedStreak = 0
+        }
       }
     } catch (_) {
       // never disturb Orca's page
@@ -329,6 +371,11 @@ function installStars(
       if (!alive || !next || typeof next !== 'object' || !next.keys || !Array.isArray(next.ids)) return false
       payload = next
       confirmed = new Set(Array.isArray(next.fav) ? next.fav : [])
+      knownHosts = new Set()
+      for (const k of Object.keys(next.keys)) {
+        const sep = k.indexOf('|')
+        if (sep > 0) knownHosts.add(k.slice(0, sep))
+      }
       // Indexes may shift between pushes; a pending click is settled by the confirmed state.
       for (const [, p] of pending) clearTimeout(p.timer)
       pending.clear()
@@ -388,7 +435,7 @@ export function buildMainInstallExpression(opts: { sockPath: string; marker: str
   const CFG = ${cfg}
   const S = globalThis.__orcaFavStarsMain || (globalThis.__orcaFavStarsMain = { wcs: new WeakSet(), conn: null, payload: null })
   S.cfg = CFG
-  const isOrca = (w) => { try { return !w.isDestroyed() && /\\/out\\/renderer\\/index\\.html?([?#]|$)/.test(w.webContents.getURL()) } catch (_) { return false } }
+  const isOrca = (w) => { try { if (w.isDestroyed()) return false; const u = w.webContents.getURL().split(/[?#]/)[0]; return u.endsWith('/out/renderer/index.html') || u.endsWith('/out/renderer/index.htm') } catch (_) { return false } }
   S.targets = () => BrowserWindow.getAllWindows().filter(isOrca).map((w) => w.webContents)
   S.run = (wc, code) => { try { wc.executeJavaScript(code, true).catch(() => {}) } catch (_) {} }
   S.inject = (wc) => {
@@ -402,7 +449,19 @@ export function buildMainInstallExpression(opts: { sockPath: string; marker: str
       if (!msg || msg.indexOf(S.cfg.marker) !== 0 || !S.conn) return
       if (e && e.frame && wc.mainFrame && e.frame !== wc.mainFrame) return
       const body = JSON.parse(msg.slice(S.cfg.marker.length))
-      if (!body || body.op !== 'toggle' || typeof body.id !== 'string' || body.id.length > 2048) return
+      if (!body || typeof body !== 'object') return
+      if (body.op === 'health') {
+        S.conn.write(JSON.stringify({
+          type: 'health',
+          ok: body.ok === true,
+          cards: typeof body.cards === 'number' ? body.cards : 0,
+          extracted: typeof body.extracted === 'number' ? body.extracted : 0,
+          matched: typeof body.matched === 'number' ? body.matched : 0,
+          reason: typeof body.reason === 'string' ? body.reason.slice(0, 64) : '',
+        }) + '\\n')
+        return
+      }
+      if (body.op !== 'toggle' || typeof body.id !== 'string' || body.id.length > 2048) return
       S.conn.write(JSON.stringify({ type: 'toggle', id: body.id, want: body.want === true }) + '\\n')
     } catch (_) {}
   }
@@ -445,9 +504,18 @@ export function buildMainInstallExpression(opts: { sockPath: string; marker: str
 })()`
 }
 
+export interface NativeStarHealthReport {
+  ok: boolean
+  cards: number
+  extracted: number
+  matched: number
+  reason?: string
+}
+
 export interface NativeStarDeps {
   install: (expression: string) => Promise<unknown>
   onToggle: (id: string, want: boolean) => Promise<void>
+  onHealth?: (event: NativeStarHealthReport) => void
   log: (msg: string) => void
   retryMs?: number
   sockDir?: string
@@ -524,6 +592,16 @@ export class NativeStarBridge {
     try {
       msg = JSON.parse(line)
     } catch {
+      return
+    }
+    if (msg?.type === 'health') {
+      this.deps.onHealth?.({
+        ok: msg.ok === true,
+        cards: typeof msg.cards === 'number' ? msg.cards : 0,
+        extracted: typeof msg.extracted === 'number' ? msg.extracted : 0,
+        matched: typeof msg.matched === 'number' ? msg.matched : 0,
+        reason: typeof msg.reason === 'string' ? msg.reason : undefined,
+      })
       return
     }
     if (msg?.type !== 'toggle' || typeof msg.id !== 'string') return

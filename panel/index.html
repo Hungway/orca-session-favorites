@@ -314,6 +314,16 @@
         color: var(--fg-muted);
       }
 
+      .health-notice {
+        font-size: 11px;
+        line-height: 1.4;
+        color: var(--fg-muted);
+      }
+
+      .health-notice[hidden] {
+        display: none;
+      }
+
       /* Search Input */
       .search-wrap {
         display: flex;
@@ -1261,6 +1271,7 @@
 
       <div id="serverBar" class="segmented" role="tablist" aria-label="服务器筛选"></div>
       <div id="viewTabs" class="view-tabs" role="tablist" aria-label="会话视图"></div>
+      <div id="healthNotice" class="health-notice" role="status" hidden></div>
 
       <div class="search-wrap">
         <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1301,6 +1312,7 @@
           liveSessions: [],
           historySessions: [],
           updatedAt: 0,
+          healthNotice: null,
           selectedHost: 'all',
           selectedView: 'favorites',
           query: '',
@@ -1342,6 +1354,7 @@
         const els = {
           serverBar: document.getElementById('serverBar'),
           viewTabs: document.getElementById('viewTabs'),
+          healthNotice: document.getElementById('healthNotice'),
           searchInput: document.getElementById('searchInput'),
           searchClear: document.getElementById('searchClear'),
           refreshBtn: document.getElementById('refreshBtn'),
@@ -2978,9 +2991,22 @@
           els.list.innerHTML = filterStrip + remoteHint + groupsHtml
         }
 
+        function renderHealthNotice() {
+          if (!els.healthNotice) return
+          const text = typeof state.healthNotice === 'string' ? state.healthNotice.trim() : ''
+          if (text) {
+            els.healthNotice.textContent = text
+            els.healthNotice.hidden = false
+          } else {
+            els.healthNotice.textContent = ''
+            els.healthNotice.hidden = true
+          }
+        }
+
         function renderAll() {
           renderServerBar()
           renderViewTabs()
+          renderHealthNotice()
           updateSearchPlaceholder()
           renderList()
           renderMenu()
@@ -2997,6 +3023,7 @@
           state.liveSessions = Array.isArray(snap.liveSessions) ? snap.liveSessions : []
           state.historySessions = Array.isArray(snap.historySessions) ? snap.historySessions : []
           state.updatedAt = snap.updatedAt || Date.now()
+          state.healthNotice = typeof snap.healthNotice === 'string' && snap.healthNotice.trim() ? snap.healthNotice.trim() : null
           state.loading = false
 
           if (

@@ -106,13 +106,21 @@ def ro_connect(path):
         # (it may not create the -shm file), although the main file holds everything.
         return sqlite3.connect("file:" + uri_path + "?mode=ro&immutable=1", uri=True, timeout=3.0)
 
-# Reads that failed. The caller keeps its last complete list instead of dropping what is missing here.
+# Reads that failed. Transient read errors go to problems so the caller keeps its last complete list;
+# missing tables/columns go to schema_errors so compatibility health can report the broken part.
 problems = []
+schema_errors = []
 started = time.time()
+
+def is_schema_error(e):
+    low = str(e).lower()
+    return "no such table" in low or "no such column" in low
 
 def note(part, e):
     text = str(e)
-    if "no such table" not in text and "no such column" not in text:
+    if is_schema_error(e):
+        schema_errors.append({"part": part, "detail": text[:160]})
+    else:
         problems.append(part + ": " + type(e).__name__ + ": " + text[:160])
 
 def load_bot_context(base_dir):
@@ -164,7 +172,7 @@ def load_bot_context(base_dir):
                     pcon.close()
                     break
                 except Exception as e:
-                    if attempt == 2 or time.time() - started > 4:
+                    if is_schema_error(e) or attempt == 2 or time.time() - started > 4:
                         note("bots", e)
                         break
                     time.sleep(0.3)
@@ -277,8 +285,8 @@ if os.path.exists(domain_db):
                 GROUP BY session_id
             """):
                 turn_stats[sid] = (ut or 0, mc or 0)
-        except Exception:
-            pass
+        except Exception as e:
+            note("journal", e)
 
         raw_domain_rows = []
         for sid, rj, adopted in dcon.execute("SELECT session_id, record_json, adopted_native_id FROM agent_session_records"):
@@ -438,15 +446,15 @@ if os.path.exists(search_db):
                 txt = (atxt if role == "assistant" else utxt) or utxt or atxt or ""
                 if txt.strip():
                     last_snippets[srid] = txt.strip()
-        except Exception:
-            pass
+        except Exception as e:
+            note("search messages", e)
 
         user_turn_counts = {}
         try:
             for srid, cnt in scon.execute("SELECT session_row_id, COUNT(*) FROM messages WHERE role='user' GROUP BY session_row_id"):
                 user_turn_counts[srid] = cnt or 0
-        except Exception:
-            pass
+        except Exception as e:
+            note("search messages", e)
 
         for rid, agent, sid, fp, title, cwd, branch, created_at, updated_at, mc, chash, chcnt in scon.execute("""
             SELECT id, agent, session_id, file_path, title, cwd, branch, created_at, updated_at,
@@ -505,6 +513,7 @@ print(json.dumps({
     "botSessions": bot_sessions,
     "groupRooms": group_rooms,
     "problems": problems,
+    "schemaErrors": schema_errors,
 }, ensure_ascii=False))
 `
 
@@ -547,11 +556,24 @@ def extract_blocks(pj):
         pass
     return ""
 
+def ro_connect(path):
+    uri_path = path.replace("%", "%25").replace(" ", "%20").replace("?", "%3F").replace("#", "%23")
+    con = sqlite3.connect("file:" + uri_path + "?mode=ro", uri=True, timeout=3.0)
+    try:
+        con.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+        return con
+    except sqlite3.OperationalError:
+        con.close()
+        wal = path + "-wal"
+        if os.path.exists(wal) and os.path.getsize(wal) > 0:
+            raise
+        return sqlite3.connect("file:" + uri_path + "?mode=ro&immutable=1", uri=True, timeout=3.0)
+
 # 1. Try complete Orca journal first (full multi-turn timeline across handle rotations)
 domain_db = os.path.join(base, "agent-session-domain.db") if base else ""
 if orca_sid and domain_db and os.path.exists(domain_db):
     try:
-        dcon = sqlite3.connect(f"file:{domain_db}?mode=ro", uri=True, timeout=3.0)
+        dcon = ro_connect(domain_db)
         for role, pj in dcon.execute("""
             SELECT message_role, payload_json
             FROM journal_items
@@ -570,7 +592,7 @@ if orca_sid and domain_db and os.path.exists(domain_db):
 search_db = os.path.join(base, "ai-vault", "session-search.sqlite") if base else ""
 if search_db and os.path.exists(search_db):
     try:
-        scon = sqlite3.connect(f"file:{search_db}?mode=ro", uri=True, timeout=3.0)
+        scon = ro_connect(search_db)
         candidates = [x for x in (native_sid, orca_sid) if x]
         row = None
         for cid in candidates:
@@ -711,6 +733,8 @@ export interface HostStoreLoadResult {
   searchFilesBySid: Map<string, TranscriptFileRef[]>
   /** Parts of Orca's records this read could not open; the list is incomplete when there are any */
   problems: string[]
+  /** Missing tables or columns reported by SQLite ("no such table" / "no such column") */
+  schemaErrors?: Array<{ part: string; detail: string }>
 }
 
 /** How long the last complete read may stand in for an incomplete one. */
@@ -802,6 +826,7 @@ export async function loadCompleteSessionsFromHostStore(
     excludedSessionIds?: string[]
     botSessions?: Record<string, string>
     problems?: string[]
+    schemaErrors?: Array<{ part: string; detail: string }>
     groupRooms?: Array<{
       groupId: string
       threadId: string | null
@@ -1198,6 +1223,12 @@ export async function loadCompleteSessionsFromHostStore(
     botSessionNames,
     searchFilesBySid,
     problems: Array.isArray(payload.problems) ? payload.problems : [],
+    schemaErrors: Array.isArray(payload.schemaErrors)
+      ? payload.schemaErrors.filter(
+          (x): x is { part: string; detail: string } =>
+            Boolean(x && typeof x.part === 'string' && typeof x.detail === 'string'),
+        )
+      : [],
   }
 }
 

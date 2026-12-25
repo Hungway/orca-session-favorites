@@ -6,3 +6,4 @@ Bot 群聊和群聊标签各显示一条历史记录，支持搜索和收藏。�
 「按模型」按每条消息实际应答的模型归类：同家同档位不分版本合并（gpt-5.6-luna 与 gpt-6-luna 同为 Luna），Claude、GPT、Gemini 不同档位分开，DeepSeek、MiniMax、Hy、Kimi、Qwen、GLM 各算一个、不分档位，界面不出现「标准」字样，没有档位名的 GPT 保留版本号（GPT 5.5）；推理强度、日期、免费等后缀不算档位；codex-auto-review 是服务端代号，一律计入 GPT Luna；Antigravity 记录缺模型名时先归入同一会话里最近一条有名字的模型，会话里没有就归入该主机上 Antigravity 用量最多的模型，不写死型号；其余没写模型名的标「智能体（未记录模型）」，认不出的名称标「未识别：原始名」，不猜；各行之和必须等于总合计。DSH 经 Codex CLI 转发且能对上 Codex 会话的用量只计入 Codex，DSH 小计仅小字注明。
 WorkBuddy 积分折算只用 DSH、CodeBuddy 记录里的逐次实扣积分，扣费为 0 的免费用量和没有扣费记录的用量都不进折算，另行列出；不得用定价表倒推。
 - 只读打开 Orca 的数据库一律走脚本里的 `ro_connect`：Orca 会把 `profile-state.db` 整个关掉，这时没有 -wal/-shm，普通 `mode=ro` 会报 unable to open database file，曾让全部 Bot 聊天时有时无、总计跟着跳。读取失败要写进 `problems`，不许静默跳过。
+- 涉及 Orca 页面选择器、数据库表列、窗口路径或 CLI 命令的改动，须同步更新 `orca-deps.json` 并跑通 `tests/health.test.ts`；Orca 更新后排查流程见 `README.md`「Orca 更新后失效怎么修」。

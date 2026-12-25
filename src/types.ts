@@ -111,6 +111,7 @@ export interface PanelStateSnapshot {
   liveSessions: SessionRecord[]
   historySessions: SessionRecord[]
   updatedAt: number
+  healthNotice?: string | null
 }
 
 export interface SearchSessionsResponse {

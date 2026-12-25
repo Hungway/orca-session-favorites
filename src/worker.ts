@@ -16,6 +16,7 @@ import {
   type StoredTokenCache,
 } from './token-stats.ts'
 import { jumpToOrcaAgentHistory, runInOrcaMain, writeSystemClipboard } from './history-jump.ts'
+import { PluginHealthManager } from './health.ts'
 import { buildStarIndex, NativeStarBridge } from './native-stars.ts'
 import {
   buildCliWorktreeSelector,
@@ -169,6 +170,7 @@ export default function activate(orca: OrcaWorkerApi) {
       liveSessions: liveSessions.map(toPanelSession),
       historySessions: historySessions.map(toPanelSession),
       updatedAt: lastUpdatedAt,
+      healthNotice: health.getPanelNotice(),
     }
   }
 
@@ -261,6 +263,26 @@ export default function activate(orca: OrcaWorkerApi) {
     pushNativeStars(true)
   }
 
+  // --- Compatibility health check & fault isolation ---
+
+  const health = new PluginHealthManager({
+    storage: {
+      get: (key) => orca.storage.get(key),
+      set: (key, value) => orca.storage.set(key, value as any),
+    },
+    log: (msg) => orca.log(msg),
+    onChange: () => {
+      if (health.isNativeStarsDisabled()) {
+        nativeStars?.stop()
+        nativeStarsReady = null
+      }
+      broadcastState()
+    },
+  })
+  const healthReady = health.init().catch((err) => {
+    orca.log(`health: init failed (${err?.message ?? err})`)
+  })
+
   // --- Stars on Orca's own session history cards ---
 
   const nativeStars =
@@ -268,6 +290,7 @@ export default function activate(orca: OrcaWorkerApi) {
       ? new NativeStarBridge({
           install: (expression) => runInOrcaMain([expression]),
           onToggle: toggleFromNativeCard,
+          onHealth: (ev) => health.recordStarRuntimeHealth(ev),
           log: (msg) => orca.log(msg),
         })
       : null
@@ -275,16 +298,23 @@ export default function activate(orca: OrcaWorkerApi) {
 
   function pushNativeStars(force = false) {
     if (!nativeStars || hosts.length === 0) return
-    nativeStarsReady ??= nativeStars.start()
-    void nativeStarsReady.then((ok) => {
-      if (!ok) return
-      const payload = buildStarIndex({
-        history: historySessions,
-        live: liveSessions,
-        favorites,
-        nativeIdToParent,
+    void healthReady.then(() => {
+      if (health.isNativeStarsDisabled()) {
+        nativeStars.stop()
+        nativeStarsReady = null
+        return
+      }
+      nativeStarsReady ??= nativeStars.start()
+      return nativeStarsReady.then((ok) => {
+        if (!ok || health.isNativeStarsDisabled()) return
+        const payload = buildStarIndex({
+          history: historySessions,
+          live: liveSessions,
+          favorites,
+          nativeIdToParent,
+        })
+        return nativeStars.push(payload, force)
       })
-      return nativeStars.push(payload, force)
     })
   }
 
@@ -399,7 +429,15 @@ export default function activate(orca: OrcaWorkerApi) {
         ])
 
         const perHostStore = perHostStoreRead.map((read, i) => {
-          const key = hosts[i]?.key ?? ''
+          const host = hosts[i]
+          if (
+            host?.kind === 'local' &&
+            read.ok &&
+            ((read.schemaErrors?.length ?? 0) > 0 || read.problems.length === 0)
+          ) {
+            health.recordLocalStoreSchemaErrors(read.schemaErrors ?? [])
+          }
+          const key = host?.key ?? ''
           const { result, complete, reason: gap } = preferCompleteStore(read, lastCompleteStore.get(key))
           if (complete) lastCompleteStore.set(key, { result, at: Date.now() })
           if (gap) {
@@ -983,6 +1021,11 @@ export default function activate(orca: OrcaWorkerApi) {
     // Always guarantee exact title is written to system clipboard even if the sandboxed panel iframe blocks clipboard APIs
     await writeSystemClipboard(title)
 
+    if (health.isHistoryJumpStaticallyDisabled()) {
+      orca.log(`[jump-history] skipped due to health check (${hostKey}); copy-only`)
+      return { ok: false, reason: 'disabled-by-health', message: '已复制，未能自动跳转' } as any
+    }
+
     const favoriteId = typeof input?.favoriteId === 'string' ? input.favoriteId : ''
     const knownSession = historySessions.find((s) => s.favoriteId === favoriteId && s.hostKey === hostKey) ??
       liveSessions.find((s) => s.favoriteId === favoriteId && s.hostKey === hostKey)
@@ -1025,6 +1068,7 @@ export default function activate(orca: OrcaWorkerApi) {
         }
       }
     }
+    health.recordJumpRuntimeResult(res)
     if (!res.ok) {
       orca.log(`[jump-history] fallback to copy-only (${hostKey}): ${res.reason || 'unknown'}`)
     }

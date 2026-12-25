@@ -57,8 +57,10 @@ export function extractHostLabelFromAria(ariaLabel: string | null | undefined): 
 }
 
 export function isAllHostsLabel(label: string | null | undefined): boolean {
-  const t = (label ?? '').trim().toLowerCase()
-  return t === '所有主机' || t === '全部主机' || t === 'all hosts' || t === 'all'
+  const raw = (label ?? '').trim()
+  if (raw === '所有主机' || raw === '全部主机' || raw === 'All hosts') return true
+  const t = raw.toLowerCase()
+  return t === 'all hosts' || t === 'all'
 }
 
 export function matchesHistoryHostLabel(
@@ -75,6 +77,8 @@ export function matchesHistoryHostLabel(
 
   if (target.hostKey === 'local') {
     return (
+      text === '本地 Mac' ||
+      text === 'Local Mac' ||
       lower === '本地 mac' ||
       lower === '本机 mac' ||
       lower === '本地' ||
@@ -202,6 +206,7 @@ export function buildHistoryJumpRendererScript(target: HistoryJumpRequest): stri
         return (
           al === '智能体' ||
           al === '智能体会话历史' ||
+          al === 'Agent Session History' ||
           /^agents?$/i.test(al) ||
           /^agent\\s+(?:session\\s+)?history$/i.test(al)
         );
@@ -218,9 +223,10 @@ export function buildHistoryJumpRendererScript(target: HistoryJumpRequest): stri
     }
     if (!vaultTab) {
       // Bot pages have their own sidebar tabs (ids start with "bot-") and no session history tab.
-      const onBotPage = [...document.querySelectorAll('button[data-activity-item-id]')].some(
-        (b) => (b.getAttribute('data-activity-item-id') || '').startsWith('bot-'),
-      );
+      const onBotPage = [...document.querySelectorAll('button[data-activity-item-id]')].some((b) => {
+        const id = b.getAttribute('data-activity-item-id') || '';
+        return id.startsWith('bot-') || id === 'bot-chats' || id === 'bot-activity';
+      });
       return { ok: false, reason: onBotPage ? 'bot-page' : 'vault-tab-not-found' };
     }
     if (vaultTab.getAttribute('aria-current') !== 'page') {
@@ -238,6 +244,8 @@ export function buildHistoryJumpRendererScript(target: HistoryJumpRequest): stri
         return (
           al === '搜索会话' ||
           ph === '搜索会话' ||
+          al === 'Search sessions' ||
+          ph === 'Search sessions' ||
           /^search\\s+sessions?$/i.test(al) ||
           /^search\\s+sessions?$/i.test(ph) ||
           /搜索.*会话/.test(al) ||
@@ -255,7 +263,7 @@ export function buildHistoryJumpRendererScript(target: HistoryJumpRequest): stri
       return btns.find((b) => {
         if (!isVisible(b)) return false;
         const al = (b.getAttribute('aria-label') || '').trim();
-        return al.includes('会话历史主机') || /(?:session\\s+)?history\\s+host/i.test(al);
+        return al.includes('会话历史主机') || al.includes('Session History host') || /(?:session\\s+)?history\\s+host/i.test(al);
       }) || null;
     };
 
@@ -322,6 +330,9 @@ export function buildHistoryJumpRendererScript(target: HistoryJumpRequest): stri
               txt === '全部' ||
               ttl === '全部' ||
               al === '全部' ||
+              txt === 'All' ||
+              ttl === 'All' ||
+              al === 'All' ||
               /^all$/i.test(txt) ||
               /^all$/i.test(ttl) ||
               /^all$/i.test(al)
@@ -405,7 +416,10 @@ export function rendererCallExpression(code: string): string {
   return `(async () => {
   const { BrowserWindow } = require('electron')
   const isOrca = (x) => {
-    try { return /\\/out\\/renderer\\/index\\.html?([?#]|$)/.test(x.webContents.getURL()) } catch (_) { return false }
+    try {
+      const u = x.webContents.getURL().split(/[?#]/)[0]
+      return u.endsWith('/out/renderer/index.html') || u.endsWith('/out/renderer/index.htm')
+    } catch (_) { return false }
   }
   const focused = BrowserWindow.getFocusedWindow()
   const w = (focused && isOrca(focused) ? focused : null) || BrowserWindow.getAllWindows().find(isOrca)
