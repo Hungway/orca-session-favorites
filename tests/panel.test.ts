@@ -85,7 +85,7 @@ const fixtureFavorite = {
 
 async function loadPanel(
   favorites: unknown[] = [fixtureFavorite],
-  extra: { historySessions?: unknown[]; searchResults?: unknown[] } = {},
+  extra: { historySessions?: unknown[]; searchResults?: unknown[]; liveSessions?: unknown[] } = {},
 ) {
   const ids = ['serverBar', 'viewTabs', 'searchInput', 'searchClear', 'refreshBtn', 'list', 'menuHost', 'toast']
   const els = new Map(ids.map((id) => [id, new FakeEl(id)]))
@@ -95,7 +95,7 @@ async function loadPanel(
     workspaces: [],
     activeHostKey: 'local',
     favorites,
-    liveSessions: [],
+    liveSessions: extra.liveSessions ?? [],
     historySessions: extra.historySessions ?? [],
     updatedAt: Date.now(),
   }
@@ -175,7 +175,7 @@ describe('panel card actions', () => {
     const actions = cardActionsHtml(els.get('list')!.innerHTML)
     assert.match(actions, /title="在 Orca 会话历史中打开"/)
     assert.match(actions, /aria-label="在 Orca 会话历史中打开"/)
-    assert.match(actions, /<path d="M7 4\.5 19\.5 12 7 19\.5z"\/>/)
+    assert.match(actions, /<svg [^>]+><path d="M5 5a2 2 0 0 1 3\.008-1\.728/)
     assert.doesNotMatch(actions, /data-handoff-open/)
     assert.doesNotMatch(actions, /交接给智能体/)
   })
@@ -316,6 +316,54 @@ describe('panel multi-word search', () => {
     input.value = '旅行2031'
     await input.fire('input', {})
     assert.deepEqual(titles(els.get('list')!.innerHTML).sort(), ['GPT 旅行2031计划书', '旅行2031 的预算'].sort())
+  })
+
+  it('collapses and reopens a history group during search and keeps its state when results arrive', async () => {
+    const { els, requests } = await historyPanel([letter, half])
+    const input = els.get('searchInput')!
+    const list = els.get('list')!
+    const toggleCodex = (expanded: boolean) => list.fire('click', target({
+      'data-toggle-agent-group': 'codex',
+      'aria-expanded': String(expanded),
+    }))
+
+    input.value = '旅行2031'
+    await input.fire('input', {})
+    assert.match(list.innerHTML, /data-toggle-agent-group="codex" aria-expanded="true"/)
+    await toggleCodex(true)
+    assert.match(list.innerHTML, /data-toggle-agent-group="codex" aria-expanded="false"/)
+    assert.deepEqual(titles(list.innerHTML), [half.title])
+
+    await new Promise((r) => setTimeout(r, 320))
+    assert.equal(requests.filter((r) => r.method === 'sessions.search').length, 1)
+    assert.deepEqual(titles(list.innerHTML), [half.title])
+    await toggleCodex(false)
+    assert.deepEqual(titles(list.innerHTML).sort(), [letter.title, half.title].sort())
+
+    input.value = '计划书'
+    await input.fire('input', {})
+    assert.deepEqual(titles(list.innerHTML), [letter.title])
+    await toggleCodex(true)
+    assert.deepEqual(titles(list.innerHTML), [])
+    await els.get('searchClear')!.fire('click', {})
+    assert.match(list.innerHTML, /data-toggle-agent-group="claude" aria-expanded="false"/)
+    assert.deepEqual(titles(list.innerHTML), [])
+  })
+
+  it('keeps favorite and active search results as ungrouped cards', async () => {
+    const { els } = await loadPanel([fixtureFavorite], { liveSessions: [letter, noise] })
+    const input = els.get('searchInput')!
+    const list = els.get('list')!
+    input.value = '登录'
+    await input.fire('input', {})
+    assert.deepEqual(titles(list.innerHTML), [fixtureFavorite.title])
+    assert.doesNotMatch(list.innerHTML, /data-toggle-agent-group/)
+
+    await els.get('viewTabs')!.fire('click', target({ 'data-view': 'active' }))
+    input.value = '计划书'
+    await input.fire('input', {})
+    assert.deepEqual(titles(list.innerHTML), [letter.title])
+    assert.doesNotMatch(list.innerHTML, /data-toggle-agent-group/)
   })
 
   it('full-store results keep the ranked order, so the title hit leads even from an older agent group', async () => {

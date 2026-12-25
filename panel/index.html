@@ -4,19 +4,37 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <style>
+      @font-face {
+        font-family: Geist;
+        src: url("./fonts/Geist-Variable.woff2") format("woff2");
+        font-weight: 100 900;
+        font-style: normal;
+        font-display: swap;
+      }
+
       :root {
-        --bg: var(--orca-background, #f6f6f4);
-        --card: var(--orca-card, #ffffff);
-        --muted: var(--orca-muted, rgba(0, 0, 0, 0.045));
-        --hover: var(--orca-accent, rgba(0, 0, 0, 0.055));
-        --fg: var(--orca-foreground, #1c1c1a);
-        --fg-muted: var(--orca-muted-foreground, #6d6d68);
-        --border: var(--orca-border, rgba(0, 0, 0, 0.09));
-        --seg-bg: rgba(0, 0, 0, 0.045);
-        --seg-active: #ffffff;
-        --seg-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+        /* Orca forwards --orca-* tokens to HTML panels. Sidebar-specific
+           tokens may be absent, so use the native defaults and shared tokens. */
+        --bg: var(--orca-sidebar, color-mix(in oklab, var(--orca-background, #fff) 98.2%, var(--fg)));
+        --card: var(--orca-card, #fff);
+        --muted: var(--orca-sidebar-accent, var(--orca-muted, #f5f5f5));
+        --hover: color-mix(in oklab, var(--muted) 55%, transparent);
+        --fg: var(--orca-foreground, #0a0a0a);
+        --fg-muted: var(--orca-muted-foreground, #696969);
+        --border: var(--orca-sidebar-border, var(--orca-border, #e5e5e5));
+        --input: var(--orca-input, #e5e5e5);
+        --popover: var(--orca-popover, var(--card));
+        --radius-md: calc(var(--orca-radius, 10px) * 0.8);
+        --shadow-xs: 0 1px 2px rgb(0 0 0 / 5%);
+        --seg-bg: color-mix(in oklab, var(--muted) 35%, transparent);
+        --seg-active: color-mix(in oklab, var(--fg) 10%, transparent);
+        --section-bg: color-mix(in oklab, var(--muted) 60%, transparent);
         --menu-shadow: 0 8px 24px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.06);
         --star: #d97706;
+        --metadata-bg: var(--orca-background, #f6f6f4);
+        --metadata-fg: var(--orca-foreground, #1c1c1a);
+        --metadata-muted: var(--orca-muted-foreground, #6d6d68);
+        --metadata-border: var(--orca-border, rgba(0, 0, 0, 0.09));
         --live: #10b981;
         --warn: #d97706;
         --danger: #dc2626;
@@ -38,18 +56,20 @@
       }
 
       html.dark {
-        --bg: var(--orca-background, #161615);
-        --card: var(--orca-card, #1e1e1c);
-        --muted: var(--orca-muted, rgba(255, 255, 255, 0.06));
-        --hover: var(--orca-accent, rgba(255, 255, 255, 0.08));
-        --fg: var(--orca-foreground, #ecece8);
-        --fg-muted: var(--orca-muted-foreground, #9a9a94);
-        --border: var(--orca-border, rgba(255, 255, 255, 0.1));
-        --seg-bg: rgba(255, 255, 255, 0.06);
-        --seg-active: rgba(255, 255, 255, 0.12);
-        --seg-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+        color-scheme: dark;
+        --bg: var(--orca-sidebar, var(--card));
+        --card: var(--orca-card, #171717);
+        --muted: var(--orca-sidebar-accent, var(--orca-muted, #262626));
+        --fg: var(--orca-foreground, #f0f0f0);
+        --fg-muted: var(--orca-muted-foreground, #acacac);
+        --border: var(--orca-sidebar-border, var(--orca-border, #ffffff12));
+        --input: var(--orca-input, #ffffff26);
         --menu-shadow: 0 10px 28px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.25);
         --star: #f59e0b;
+        --metadata-bg: var(--orca-background, #161615);
+        --metadata-fg: var(--orca-foreground, #ecece8);
+        --metadata-muted: var(--orca-muted-foreground, #9a9a94);
+        --metadata-border: var(--orca-border, rgba(255, 255, 255, 0.1));
         --live: #34d399;
         --warn: #fbbf24;
         --danger: #f87171;
@@ -81,24 +101,32 @@
 
       body {
         margin: 0;
-        padding: 14px 12px 16px;
-        font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', system-ui, sans-serif;
+        letter-spacing: 0.01em;
+        font-family: var(--orca-app-font-family, Geist, var(--orca-font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif));
         font-size: 13px;
-        line-height: 1.45;
+        line-height: 1.5;
         color: var(--fg);
         background: var(--bg);
         -webkit-font-smoothing: antialiased;
         overscroll-behavior: contain;
         display: flex;
         flex-direction: column;
-        gap: 8px;
       }
 
       .num {
         font-variant-numeric: tabular-nums;
       }
 
-      /* Header */
+      /* Native history header uses 10px inline and 8px block padding. */
+      .controls {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        flex-shrink: 0;
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--border);
+      }
+
       .header {
         display: flex;
         align-items: center;
@@ -120,9 +148,9 @@
       }
 
       .title {
-        font-size: 14px;
+        font-size: 12px;
         font-weight: 600;
-        letter-spacing: -0.01em;
+        line-height: calc(16 / 12);
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -132,13 +160,13 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: 26px;
-        height: 26px;
+        width: 24px;
+        height: 24px;
         padding: 0;
         border: 1px solid transparent;
-        border-radius: 6px;
+        border-radius: var(--radius-md);
         background: transparent;
-        color: var(--fg-muted);
+        color: var(--fg);
         cursor: pointer;
         flex-shrink: 0;
         -webkit-tap-highlight-color: transparent;
@@ -147,7 +175,7 @@
 
       @media (hover: hover) {
         .icon-btn:hover {
-          background: var(--hover);
+          background: var(--orca-accent, var(--muted));
           color: var(--fg);
         }
       }
@@ -173,8 +201,9 @@
       .icon-btn:focus-visible,
       .seg-btn:focus-visible,
       .view-tab:focus-visible,
+      .filter-pill:focus-visible,
+      .agent-group-head:focus-visible,
       .card-title-btn:focus-visible,
-      .search-input:focus-visible,
       .mini-btn:focus-visible,
       .chip-btn:focus-visible,
       .menu-item:focus-visible,
@@ -196,148 +225,126 @@
         }
       }
 
-      /* Server Segmented Switcher */
-      .segmented {
-        display: flex;
-        align-items: center;
-        gap: 2px;
-        padding: 2px;
-        background: var(--seg-bg);
-        border: 1px solid var(--border);
-        border-radius: 8px;
-        flex-shrink: 0;
-        overflow-x: auto;
-        scrollbar-width: none;
-      }
-
-      .segmented::-webkit-scrollbar {
-        display: none;
-      }
-
-      .seg-btn {
-        flex: 1 1 0;
-        min-width: 0;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        gap: 5px;
-        height: 27px;
-        padding: 0 8px;
-        border: 0;
-        border-radius: 6px;
-        background: transparent;
-        color: var(--fg-muted);
-        font: inherit;
-        font-size: 12px;
-        font-weight: 500;
-        white-space: nowrap;
-        cursor: pointer;
-        -webkit-tap-highlight-color: transparent;
-        transition: background-color 140ms ease-out, color 140ms ease-out;
-      }
-
-      .seg-btn.active {
-        background: var(--seg-active);
-        color: var(--fg);
-        box-shadow: var(--seg-shadow);
-      }
-
-      @media (hover: hover) {
-        .seg-btn:not(.active):hover {
-          color: var(--fg);
-        }
-      }
-
-      .seg-dot {
-        width: 5px;
-        height: 5px;
-        border-radius: 999px;
-        background: var(--live);
-        flex-shrink: 0;
-      }
-
-      .seg-dot.offline {
-        background: var(--fg-muted);
-        opacity: 0.45;
-      }
-
-      .seg-count {
-        font-size: 12px;
-        line-height: inherit;
-        color: var(--fg-muted);
-      }
-
-      /* View Tabs */
+      /* Both switches use the native history scope control. */
+      .segmented,
       .view-tabs {
         display: flex;
         align-items: center;
-        gap: 4px;
-        border-bottom: 1px solid var(--border);
-        padding-bottom: 6px;
+        height: 28px;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-md);
+        background: var(--seg-bg);
+        box-shadow: var(--shadow-xs);
         flex-shrink: 0;
+        overflow-x: auto;
+        overscroll-behavior-inline: contain;
+        scrollbar-width: none;
       }
 
+      .seg-btn,
       .view-tab {
+        flex: 1 0 0;
+        min-width: 68px;
         display: inline-flex;
         align-items: center;
+        justify-content: center;
         gap: 4px;
-        padding: 4px 8px;
+        height: 26px;
+        padding: 0 9px;
         border: 1px solid transparent;
-        border-radius: 6px;
+        border-radius: 0;
         background: transparent;
-        color: var(--fg-muted);
+        color: var(--fg);
         font: inherit;
-        font-size: 12px;
+        font-size: 11px;
         font-weight: 500;
-        cursor: pointer;
+        line-height: 1;
         white-space: nowrap;
+        cursor: pointer;
         -webkit-tap-highlight-color: transparent;
       }
 
+      .seg-btn:first-child,
+      .view-tab:first-child {
+        border-start-start-radius: calc(var(--radius-md) - 1px);
+        border-end-start-radius: calc(var(--radius-md) - 1px);
+      }
+
+      .seg-btn:last-child,
+      .view-tab:last-child {
+        border-start-end-radius: calc(var(--radius-md) - 1px);
+        border-end-end-radius: calc(var(--radius-md) - 1px);
+      }
+
+      .seg-btn:focus-visible,
+      .view-tab:focus-visible,
+      .agent-group-head:focus-visible {
+        outline-offset: -2px;
+      }
+
+      .seg-btn.active,
       .view-tab.active {
-        background: var(--muted);
-        border-color: var(--border);
-        color: var(--fg);
+        background: var(--seg-active);
+        border-color: color-mix(in oklab, var(--fg) 20%, transparent);
+        box-shadow: var(--shadow-xs);
       }
 
       @media (hover: hover) {
+        .seg-btn:not(.active):hover,
         .view-tab:not(.active):hover {
-          background: var(--hover);
-          color: var(--fg);
+          background: var(--muted);
+        }
+
+        .seg-btn.active:hover,
+        .view-tab.active:hover {
+          background: color-mix(in oklab, var(--fg) 15%, transparent);
         }
       }
 
+      .seg-btn > span:first-child,
+      .view-tab > span:first-child {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .seg-count,
       .tab-badge {
-        font-size: 12px;
-        line-height: inherit;
         color: var(--fg-muted);
       }
 
       /* Search Input */
       .search-wrap {
-        position: relative;
-        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        height: 32px;
+        padding-inline: 8px;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-md);
+        background: color-mix(in oklab, var(--input) 50%, transparent);
+      }
+
+      .search-wrap:focus-within {
+        border-color: var(--orca-sidebar-ring, var(--orca-ring, #a1a1a1));
+        box-shadow: 0 0 0 2px color-mix(in oklab, var(--orca-sidebar-ring, var(--orca-ring, #a1a1a1)) 30%, transparent);
       }
 
       .search-icon {
-        position: absolute;
-        inset-inline-start: 9px;
-        top: 50%;
-        transform: translateY(-50%);
+        flex-shrink: 0;
         color: var(--fg-muted);
         pointer-events: none;
       }
 
       .search-input {
-        width: 100%;
-        height: 31px;
-        padding: 0 28px 0 29px;
-        border: 1px solid var(--border);
-        border-radius: 8px;
-        background: var(--card);
+        min-width: 0;
+        flex: 1;
+        padding: 6px 0;
+        border: 0;
+        background: transparent;
         color: var(--fg);
         font: inherit;
-        font-size: 12.5px;
+        font-size: 12px;
+        outline: none;
       }
 
       .search-input::placeholder {
@@ -353,12 +360,8 @@
       }
 
       .search-clear {
-        position: absolute;
-        inset-inline-end: 4px;
-        top: 50%;
-        transform: translateY(-50%);
-        width: 22px;
-        height: 22px;
+        flex: 0 0 24px;
+        height: 24px;
         border: 0;
         border-radius: 5px;
         background: transparent;
@@ -393,27 +396,21 @@
         flex: 1 1 auto;
         min-height: 0;
         overflow-y: auto;
-        display: flex;
-        flex-direction: column;
-        gap: 7px;
-        padding-bottom: 10px;
+        overscroll-behavior: contain;
       }
 
-      /* Native-aligned Session Card */
       .card {
-        background: var(--card);
-        border: 1px solid var(--border);
-        border-radius: 9px;
-        padding: 9px 10px;
+        min-height: 98px;
+        padding: 8px 12px;
+        border-bottom: 1px solid var(--border);
         display: flex;
         flex-direction: column;
-        gap: 5px;
-        transition: border-color 140ms ease-out;
+        transition: background-color 140ms ease-out;
       }
 
       @media (hover: hover) {
         .card:hover {
-          border-color: color-mix(in srgb, var(--fg) 18%, transparent);
+          background: var(--hover);
         }
       }
 
@@ -421,7 +418,7 @@
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 6px;
+        gap: 4px;
         min-width: 0;
       }
 
@@ -434,7 +431,8 @@
         color: var(--fg);
         font: inherit;
         font-size: 13px;
-        font-weight: 600;
+        font-weight: 500;
+        line-height: calc(20 / 13);
         text-align: start;
         cursor: pointer;
         display: flex;
@@ -468,12 +466,24 @@
       .card-actions {
         display: flex;
         align-items: center;
-        gap: 1px;
+        gap: 4px;
         flex-shrink: 0;
       }
 
-      .star-btn.starred {
-        color: var(--star);
+      .star-btn {
+        color: var(--fg-muted);
+      }
+
+      .star-icon {
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.8;
+        stroke-linejoin: round;
+      }
+
+      [aria-pressed="true"] > .star-icon {
+        fill: var(--star);
+        stroke: none;
       }
 
       .chevron-svg {
@@ -491,7 +501,21 @@
         -webkit-line-clamp: 2;
         -webkit-box-orient: vertical;
         overflow: hidden;
-        line-height: 1.42;
+        margin-top: 2px;
+        line-height: calc(16 / 12);
+      }
+
+      /* Keep the metadata and tags in their existing typography and palette. */
+      .card-info,
+      .card-tags {
+        --bg: var(--metadata-bg);
+        --fg: var(--metadata-fg);
+        --fg-muted: var(--metadata-muted);
+        --border: var(--metadata-border);
+        font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', system-ui, sans-serif;
+        letter-spacing: normal;
+        line-height: 1.45;
+        margin-top: 4px;
       }
 
       .card-info {
@@ -742,9 +766,9 @@
         min-width: 172px;
         max-width: 230px;
         padding: 4px;
-        background: var(--card);
+        background: var(--popover);
         border: 1px solid var(--border);
-        border-radius: 10px;
+        border-radius: var(--radius-md);
         box-shadow: var(--menu-shadow);
         display: flex;
         flex-direction: column;
@@ -783,15 +807,27 @@
         background: var(--border);
       }
 
-      /* Agent Category Groups & Filter Strip */
-      .filter-strip {
+      /* Native history count and group bars share the 32px section height. */
+      .filter-strip,
+      .agent-group-head {
         display: flex;
         align-items: center;
+        gap: 8px;
+        min-height: 32px;
+        padding: 0 12px;
+        border: 0;
+        border-bottom: 1px solid var(--border);
+        background: var(--section-bg);
+        color: var(--fg);
+        font: inherit;
+        font-size: 12px;
+        font-weight: 600;
+        line-height: calc(16 / 12);
+        text-align: start;
+      }
+
+      .filter-strip {
         justify-content: space-between;
-        gap: 6px;
-        flex-shrink: 0;
-        font-size: 11.5px;
-        color: var(--fg-muted);
       }
 
       .filter-pills {
@@ -801,80 +837,81 @@
       }
 
       .filter-pill {
-        height: 22px;
-        padding: 0 8px;
-        border: 1px solid var(--border);
-        border-radius: 999px;
+        min-height: 24px;
+        padding: 0 6px;
+        border: 0;
+        border-radius: var(--radius-md);
         background: transparent;
         color: var(--fg-muted);
         font: inherit;
         font-size: 11px;
+        font-weight: 500;
         cursor: pointer;
       }
 
       .filter-pill.active {
-        background: var(--muted);
+        background: var(--seg-active);
         color: var(--fg);
-        font-weight: 500;
-      }
-
-      .agent-group {
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
       }
 
       .agent-group-head {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
         width: 100%;
-        padding: 7px 10px;
-        border: 1px solid var(--border);
-        border-radius: 8px;
-        background: var(--card);
-        color: var(--fg);
-        font: inherit;
-        font-size: 12.5px;
-        font-weight: 600;
         cursor: pointer;
-        text-align: start;
         -webkit-tap-highlight-color: transparent;
       }
 
       @media (hover: hover) {
+        .filter-pill:hover,
         .agent-group-head:hover {
-          background: var(--hover);
+          background: var(--muted);
+          color: var(--fg);
         }
+      }
+
+      .agent-group-head > span:first-child {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
 
       .agent-group-right {
         display: inline-flex;
         align-items: center;
-        gap: 6px;
+        gap: 8px;
         flex-shrink: 0;
       }
 
       .agent-count-pill {
-        min-width: 24px;
-        height: 19px;
-        padding: 0 7px;
-        border-radius: 999px;
-        background: var(--muted);
-        color: var(--fg-muted);
+        padding: 2px 8px;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-md);
+        background: var(--orca-background, #fff);
+        box-shadow: var(--shadow-xs);
         font-size: 11px;
-        font-weight: 500;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
+        font-weight: 600;
+        line-height: 1;
       }
 
-      .agent-group-body {
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-        padding-inline-start: 2px;
+      html.dark .agent-count-pill {
+        background: var(--orca-background, #0a0a0a);
+      }
+
+      .group-chevron {
+        color: color-mix(in oklab, var(--fg) 80%, transparent);
+        transition: transform 140ms ease-out;
+      }
+
+      .agent-group-head[aria-expanded="true"] .group-chevron {
+        transform: rotate(90deg);
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .group-chevron,
+        .chevron-svg {
+          transition: none;
+        }
       }
 
       .remote-hint {
@@ -894,9 +931,6 @@
         font-size: 12.5px;
         line-height: 1.55;
         text-wrap: pretty;
-        background: var(--card);
-        border: 1px solid var(--border);
-        border-radius: 10px;
       }
 
       .empty-title {
@@ -953,49 +987,52 @@
     </style>
   </head>
   <body>
-    <header class="header">
-      <div class="title-wrap">
-        <svg class="title-star" width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-          <path d="M12 2.5l2.92 5.91 6.53.95-4.72 4.6 1.11 6.5L12 17.39 6.16 20.46l1.11-6.5-4.72-4.6 6.53-.95L12 2.5z" />
+    <div class="controls">
+      <header class="header">
+        <div class="title-wrap">
+          <svg class="title-star" width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 2.5l2.92 5.91 6.53.95-4.72 4.6 1.11 6.5L12 17.39 6.16 20.46l1.11-6.5-4.72-4.6 6.53-.95L12 2.5z" />
+          </svg>
+          <span class="title">会话收藏</span>
+        </div>
+        <button
+          id="refreshBtn"
+          class="icon-btn"
+          type="button"
+          title="刷新各服务器会话"
+          aria-label="刷新各服务器会话"
+        >
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+            <path d="M21 3v6h-6" />
+          </svg>
+        </button>
+      </header>
+
+      <div id="serverBar" class="segmented" role="tablist" aria-label="服务器筛选"></div>
+      <div id="viewTabs" class="view-tabs" role="tablist" aria-label="会话视图"></div>
+
+      <div class="search-wrap">
+        <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="8" />
+          <path d="m21 21-4.3-4.3" />
         </svg>
-        <span class="title">会话收藏</span>
+        <input
+          id="searchInput"
+          class="search-input"
+          type="search"
+          aria-label="搜索会话"
+          placeholder="搜索收藏会话…"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <button id="searchClear" class="search-clear" type="button" title="清除搜索" aria-label="清除搜索">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 6 6 18" />
+            <path d="m6 6 12 12" />
+          </svg>
+        </button>
       </div>
-      <button
-        id="refreshBtn"
-        class="icon-btn"
-        type="button"
-        title="刷新各服务器会话"
-        aria-label="刷新各服务器会话"
-      >
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-          <path d="M21 3v6h-6" />
-        </svg>
-      </button>
-    </header>
-
-    <div id="serverBar" class="segmented" role="tablist" aria-label="服务器筛选"></div>
-    <div id="viewTabs" class="view-tabs" role="tablist" aria-label="会话视图"></div>
-
-    <div class="search-wrap">
-      <svg class="search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <circle cx="11" cy="11" r="8" />
-        <path d="m21 21-4.3-4.3" />
-      </svg>
-      <input
-        id="searchInput"
-        class="search-input"
-        type="search"
-        placeholder="搜索收藏会话…"
-        autocomplete="off"
-        spellcheck="false"
-      />
-      <button id="searchClear" class="search-clear" type="button" title="清除搜索" aria-label="清除搜索">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M18 6 6 18" />
-          <path d="m6 6 12 12" />
-        </svg>
-      </button>
     </div>
 
     <main id="list" class="list" aria-live="polite"></main>
@@ -1036,7 +1073,8 @@
           jumpingTitle: false,
           menu: null, // { cardKey, x, y }
           multiTurnOnly: false,
-          expandedAgentGroups: new Set(),
+          historyGroupExpansion: new Map(),
+          searchGroupExpansion: new Map(),
         }
 
         const els = {
@@ -1161,12 +1199,12 @@
 
         const ICONS = {
           bot: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V4"/><path d="M9 14h.01"/><path d="M15 14h.01"/></svg>',
-          play: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4.5 19.5 12 7 19.5z"/></svg>',
+          play: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>',
           handoff: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v6"/><path d="M9 10h6"/></svg>',
-          chevron: '<svg class="chevron-svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
-          more: '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>',
-          starFilled: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.5l2.92 5.91 6.53.95-4.72 4.6 1.11 6.5L12 17.39 6.16 20.46l1.11-6.5-4.72-4.6 6.53-.95L12 2.5z"/></svg>',
-          starOutline: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5l2.92 5.91 6.53.95-4.72 4.6 1.11 6.5L12 17.39 6.16 20.46l1.11-6.5-4.72-4.6 6.53-.95L12 2.5z"/></svg>',
+          chevron: '<svg class="chevron-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
+          groupChevron: '<svg class="group-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>',
+          more: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>',
+          star: '<svg class="star-icon" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l2.92 5.91 6.53.95-4.72 4.6 1.11 6.5L12 17.39 6.16 20.46l1.11-6.5-4.72-4.6 6.53-.95L12 2.5z"/></svg>',
           pin: '<svg width="11.5" height="11.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>',
           copy: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
         }
@@ -1362,15 +1400,7 @@
         }
 
         function renderServerBar() {
-          const hostItems = [
-            { key: 'all', label: '全部', online: true, isCurrent: false },
-            ...state.hosts.map((h) => ({
-              key: h.key,
-              label: h.label,
-              online: h.online,
-              isCurrent: h.key === state.activeHostKey,
-            })),
-          ]
+          const hostItems = [{ key: 'all', label: '全部' }, ...state.hosts]
 
           // Strict invariant: every count shown equals the exact number of visible items for that host in the current view
           const countSource =
@@ -1384,16 +1414,6 @@
             .map((h) => {
               const active = state.selectedHost === h.key
               const n = countForHost(countSource, h.key)
-              // Host status dots removed by request; keep the variable so the markup below is unchanged.
-              const dot = ''
-              const _unusedDot =
-                h.key !== 'all'
-                  ? '<span class="seg-dot' +
-                    (h.online ? '' : ' offline') +
-                    '" title="' +
-                    (h.isCurrent ? '当前工作区所在服务器' : h.online ? '在线' : '离线') +
-                    '"></span>'
-                  : ''
               return (
                 '<button class="seg-btn' +
                 (active ? ' active' : '') +
@@ -1402,8 +1422,7 @@
                 '" data-host="' +
                 escapeHtml(h.key) +
                 '">' +
-                dot +
-                '<span>' +
+                '<span title="' + escapeHtml(h.label) + '">' +
                 escapeHtml(h.label) +
                 '</span>' +
                 (n > 0 ? '<span class="seg-count num">' + n + '</span>' : '') +
@@ -1671,16 +1690,15 @@
               '" title="展开详情预览" aria-label="展开详情预览">' +
               ICONS.chevron +
               '</button>'
-            : '<button class="icon-btn star-btn' +
-              (starred ? ' starred' : '') +
-              '" type="button" data-toggle-star="' +
+            : '<button class="icon-btn star-btn" type="button" data-toggle-star="' +
               escapeHtml(cardKey) +
+              '" aria-pressed="' + String(starred) +
               '" title="' +
               (starred ? '取消收藏' : '加入收藏') +
               '" aria-label="' +
               (starred ? '取消收藏' : '加入收藏') +
               '">' +
-              (starred ? ICONS.starFilled : ICONS.starOutline) +
+              ICONS.star +
               '</button>'
 
           return (
@@ -1777,8 +1795,8 @@
             favItems +
             '<button class="menu-item' +
             (isStarred ? ' danger' : '') +
-            '" type="button" data-menu-act="toggle-star">' +
-            (isStarred ? ICONS.starFilled : ICONS.starOutline) +
+            '" type="button" data-menu-act="toggle-star" aria-pressed="' + String(isStarred) + '">' +
+            ICONS.star +
             '<span>' +
             (isStarred ? '取消收藏' : '加入收藏') +
             '</span></button>' +
@@ -1893,17 +1911,17 @@
 
           const filterStrip =
             '<div class="filter-strip">' +
-            '<div class="filter-pills">' +
-            '<button class="filter-pill' +
-            (!state.multiTurnOnly ? ' active' : '') +
-            '" type="button" data-multi-filter="all">全部</button>' +
-            '<button class="filter-pill' +
-            (state.multiTurnOnly ? ' active' : '') +
-            '" type="button" data-multi-filter="multi">仅多轮</button>' +
-            '</div>' +
             '<span class="num">共 ' +
             filtered.length +
             ' 个</span>' +
+            '<div class="filter-pills">' +
+            '<button class="filter-pill' +
+            (!state.multiTurnOnly ? ' active' : '') +
+            '" type="button" aria-pressed="' + String(!state.multiTurnOnly) + '" data-multi-filter="all">全部</button>' +
+            '<button class="filter-pill' +
+            (state.multiTurnOnly ? ' active' : '') +
+            '" type="button" aria-pressed="' + String(state.multiTurnOnly) + '" data-multi-filter="multi">仅多轮</button>' +
+            '</div>' +
             '</div>'
 
           const remoteHint =
@@ -1950,10 +1968,11 @@
               })
 
           const histDupKeys = findDuplicateTitleKeys(filtered)
-          const autoExpand = Boolean(trimmed) || groups.length === 1
+          const groupExpansion = trimmed ? state.searchGroupExpansion : state.historyGroupExpansion
+          const defaultExpanded = Boolean(trimmed) || groups.length === 1
           const groupsHtml = groups
             .map(([agentKey, items]) => {
-              const isOpen = autoExpand || state.expandedAgentGroups.has(agentKey)
+              const isOpen = groupExpansion.get(agentKey) ?? defaultExpanded
               const cardsHtml = isOpen
                 ? '<div class="agent-group-body">' +
                   items
@@ -1985,9 +2004,7 @@
                 '<span class="agent-count-pill num">' +
                 items.length +
                 '</span>' +
-                '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="transform:rotate(' +
-                (isOpen ? '0' : '-90') +
-                'deg);transition:transform 140ms ease-out" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>' +
+                ICONS.groupChevron +
                 '</span>' +
                 '</button>' +
                 cardsHtml +
@@ -2196,6 +2213,7 @@
         })
 
         els.searchInput.addEventListener('input', () => {
+          if (els.searchInput.value.trim() !== state.query.trim()) state.searchGroupExpansion.clear()
           state.query = els.searchInput.value
           updateSearchPlaceholder()
           renderList()
@@ -2210,6 +2228,7 @@
         })
 
         els.searchClear.addEventListener('click', () => {
+          state.searchGroupExpansion.clear()
           state.query = ''
           els.searchInput.value = ''
           state.remoteSearchResults = null
@@ -2233,8 +2252,8 @@
           if (groupBtn) {
             const ag = groupBtn.getAttribute('data-toggle-agent-group')
             if (ag) {
-              if (state.expandedAgentGroups.has(ag)) state.expandedAgentGroups.delete(ag)
-              else state.expandedAgentGroups.add(ag)
+              const groupExpansion = state.query.trim() ? state.searchGroupExpansion : state.historyGroupExpansion
+              groupExpansion.set(ag, groupBtn.getAttribute('aria-expanded') !== 'true')
               renderList()
             }
             return
