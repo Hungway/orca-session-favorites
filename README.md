@@ -47,11 +47,12 @@
   - Antigravity 压缩上下文的记录（`CHECKPOINT`）不写模型名，归入同一会话里离它最近、有名字的模型（先看之前，再看之后）；整个会话都没有名字时，归入该主机上 Antigravity 用量最多的模型。
   - CodeBuddy 取 `rawUsage.model_calls` 里实际调用的模型。
 - **归并规则**：同一家、同一档位的不同版本合并（`gpt-5.6-luna` 与 `gpt-6-luna` 都是 GPT Luna，`claude-opus-5-5` 与 `opus-5-6` 都是 Claude Opus）；Claude、GPT、Gemini 的不同档位分开。DeepSeek、MiniMax、混元、Kimi、Qwen、GLM 各算一个模型，不分档位。推理强度、日期、`preview`、`free` 等后缀不算档位。没有档位名的 GPT 保留版本号，如 `GPT 5.5`。
-- **单独成行**：`codex-auto-review` 是 Codex 自动审查的服务端代号，本地记录不写实际模型，标「Codex 自动审查」。其他智能体没写模型名的用量标「智能体名（未记录模型）」，认不出的名称标「未识别：原始名」。
+- **Codex 自动审查**：`codex-auto-review` 是服务端代号，本地记录不写实际模型，一律计入 GPT Luna。
+- **单独成行**：智能体没写模型名的用量标「智能体名（未记录模型）」，认不出的名称标「未识别：原始名」。
 
 ## WorkBuddy 积分折算
 
-统计页的小卡片显示「1000 积分 ≈ 多少 token」，并分列输入、缓存、输出；悬停可看按模型、渠道和时段的分项。
+统计页的小卡片显示「每 1000 积分 ≈ 多少 token」，并分列输入、缓存、输出；悬停可看按模型、渠道和时段的分项。
 
 - **数据来源**：每次请求返回的实扣积分，即 DSH 记录的 `usage.workbuddyCredits` 与 CodeBuddy 记录的 `rawUsage.credit`。不调用任何接口，也不用定价表估算。
 - **算法**：实际扣费请求的 token 合计 ÷ 这些请求的积分合计 × 1000。

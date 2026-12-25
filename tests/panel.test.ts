@@ -634,7 +634,7 @@ describe('panel tabs and token stats view', () => {
     const groupModes = () => [...listEl.innerHTML.matchAll(/data-stats-group="([^"]+)">([^<]+)</g)].map((m) => [m[1], m[2]])
     assert.deepEqual(groupModes(), [['flat', '不分组'], ['agent', '按智能体'], ['model', '按模型']])
 
-    assert.match(listEl.innerHTML, /WorkBuddy 1000 积分/)
+    assert.match(listEl.innerHTML, /WorkBuddy 每 1000 积分/)
     assert.match(listEl.innerHTML, /≈ 0\.2000 B/)
     assert.match(listEl.innerHTML, /共 12\.50 积分/)
     assert.match(listEl.innerHTML, /免费 0\.0300 B 不计入/)
@@ -666,6 +666,6 @@ describe('panel tabs and token stats view', () => {
 
     await els.get('serverBar')!.fire('click', target({ 'data-host': 'env:remote-1' }))
     assert.deepEqual(rows(), [['claude:opus', 50_500_000]])
-    assert.doesNotMatch(listEl.innerHTML, /WorkBuddy 1000 积分/, 'a host without WorkBuddy usage has no card')
+    assert.doesNotMatch(listEl.innerHTML, /WorkBuddy 每 1000 积分/, 'a host without WorkBuddy usage has no card')
   })
 })

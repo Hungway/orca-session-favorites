@@ -1946,7 +1946,7 @@
           if (!summary) return ''
           const p = summary.per1000
           const exact = (r) =>
-            '1000 积分 ≈ ' +
+            '每 1000 积分 ≈ ' +
             formatExactTokens(r.total) +
             ' tokens（输入 ' +
             formatExactTokens(r.input) +
@@ -1969,12 +1969,12 @@
             excluded.push('免费 ' + formatBillionTokens(summary.freeUsage.totalTokens))
           }
           if (summary.unrecordedUsage.totalTokens > 0) {
-            excluded.push('无记录 ' + formatBillionTokens(summary.unrecordedUsage.totalTokens))
+            excluded.push('未记录扣费 ' + formatBillionTokens(summary.unrecordedUsage.totalTokens))
           }
           return (
             '<section class="stats-credit" aria-label="WorkBuddy 积分折算">' +
             '<div class="stats-group-top">' +
-            '<span class="stats-group-name">WorkBuddy 1000 积分</span>' +
+            '<span class="stats-group-name">WorkBuddy 每 1000 积分</span>' +
             '<span class="stats-group-total num' +
             (p ? '" title="' + escapeHtml([exact(p), ...detail].join('\n')) : ' muted') +
             '">' +

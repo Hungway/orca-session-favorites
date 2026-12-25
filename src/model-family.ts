@@ -7,7 +7,7 @@
  * - DeepSeek, MiniMax, Hunyuan, Kimi, Qwen and GLM are one model each, whatever the tier.
  * - A GPT name without a tier word keeps its version ("gpt-5.5" → GPT 5.5).
  * - Reasoning effort, dates, price or route suffixes ("-high", "-1017", "-free") are not tiers.
- * - "codex-auto-review" is a server-side alias that never names the answering model, so it has its own row.
+ * - "codex-auto-review" is a server-side alias that never names the answering model; it counts as GPT Luna.
  * - Names of no known vendor stay separate as "未识别：<raw name>" and are never guessed.
  */
 
@@ -47,9 +47,9 @@ const VENDOR_RULES: VendorRule[] = [
 /** Name parts that describe version, effort, price or route instead of a model tier */
 const NON_TIER_TOKEN =
   /^(?:v?\d+(?:\.\d+)*|low|medium|high|xhigh|minimal|none|tiered|preview|latest|exp|free|paid|std|sg|auto|thinking|1m|max)$/
-/** Aliases whose answering model the vendor picks server-side, so the records cannot name it */
-const ALIAS_LABELS: Record<string, string> = {
-  'codex-auto-review': 'Codex 自动审查',
+/** Server-side aliases that the records never resolve, mapped to the model they count as */
+const MODEL_ALIASES: Record<string, string> = {
+  'codex-auto-review': 'gpt-6-luna',
 }
 
 function titleCase(token: string): string {
@@ -81,9 +81,7 @@ export function classifyModel(rawName: string | null | undefined): ModelFamily {
   if (/(?:^|[^a-z])deepseek(?![a-z])/.test(name)) {
     return { id: 'deepseek', label: 'DeepSeek', recognized: true }
   }
-  if (Object.hasOwn(ALIAS_LABELS, name)) {
-    return { id: `alias:${name}`, label: ALIAS_LABELS[name], recognized: true }
-  }
+  if (Object.hasOwn(MODEL_ALIASES, name)) return classifyModel(MODEL_ALIASES[name])
 
   for (const vendor of VENDOR_RULES) {
     const match = vendor.prefix.exec(name)

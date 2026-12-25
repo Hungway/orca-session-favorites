@@ -82,7 +82,7 @@ describe('model family merging', () => {
       assert.deepEqual(classifyModel(raw), { id: `unknown:${raw}`, label: `未识别：${raw}`, recognized: false })
     }
     assert.equal(label(''), '未记录模型')
-    assert.equal(label('codex-auto-review'), 'Codex 自动审查')
+    assert.deepEqual(classifyModel('codex-auto-review'), classifyModel('gpt-6-luna'))
     assert.notEqual(classifyModel('foo').id, classifyModel('bar').id)
   })
 })
