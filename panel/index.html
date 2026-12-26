@@ -2121,6 +2121,14 @@
         text-align: center;
       }
 
+      /* The standard scrollbar would cover the rounded border of these small lists. */
+      .menu-scroll,
+      .pick-scroll,
+      .member-list {
+        scrollbar-width: thin;
+        scrollbar-color: color-mix(in srgb, var(--fg) 25%, transparent) transparent;
+      }
+
       /* Toast */
       .toast {
         position: fixed;
