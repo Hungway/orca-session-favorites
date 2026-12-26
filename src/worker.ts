@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { basename, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { OrcaWorkerApi } from 'orca/worker'
@@ -16,6 +17,7 @@ import {
   type StoredTokenCache,
 } from './token-stats.ts'
 import { jumpToOrcaAgentHistory, runInOrcaMain, writeSystemClipboard } from './history-jump.ts'
+import { applyFolderAction, parseStoredFolders, pruneFolders } from './folders.ts'
 import { PluginHealthManager } from './health.ts'
 import { buildStarIndex, NativeStarBridge } from './native-stars.ts'
 import {
@@ -52,7 +54,9 @@ import {
 } from './orca-cli.ts'
 import { toPanelSession } from './panel-session.ts'
 import type {
+  FavoriteFolder,
   FavoriteItem,
+  FolderAction,
   HandoffRequest,
   HandoffResult,
   HostInfo,
@@ -67,6 +71,7 @@ import type {
 
 const PANEL_ID = 'favorites-panel'
 const STORAGE_KEY = 'favorites.v1'
+const FOLDERS_KEY = 'folders.v1'
 const HOSTS_CACHE_KEY = 'hosts.v1'
 const TOKEN_CACHE_KEY = 'tokenStatsCache.v3'
 const PING_TIMEOUT_MS = 220
@@ -97,6 +102,7 @@ export default function activate(orca: OrcaWorkerApi) {
   let hosts: HostInfo[] = []
   let workspaces: WorkspaceSnapshot[] = []
   let favorites: FavoriteItem[] = []
+  let folders: FavoriteFolder[] = []
   let liveSessions: SessionRecord[] = []
   let historySessions: SessionRecord[] = []
   let nativeIdToParent = new Map<string, SessionRecord>()
@@ -167,6 +173,7 @@ export default function activate(orca: OrcaWorkerApi) {
       activeWorkspaceId,
       activeWorkspaceName,
       favorites,
+      folders,
       liveSessions: liveSessions.map(toPanelSession),
       historySessions: historySessions.map(toPanelSession),
       updatedAt: lastUpdatedAt,
@@ -259,8 +266,23 @@ export default function activate(orca: OrcaWorkerApi) {
     await orca.storage.set(STORAGE_KEY, favorites as any).catch((err) => {
       orca.log(`storage.set failed: ${err?.message ?? err}`)
     })
+    const pruned = pruneFolders(folders, new Set(favorites.map((f) => f.id)))
+    if (pruned !== folders) {
+      folders = pruned
+      await persistFolders()
+    }
     broadcastState()
     pushNativeStars(true)
+  }
+
+  async function persistFolders(): Promise<boolean> {
+    try {
+      await orca.storage.set(FOLDERS_KEY, folders as any)
+      return true
+    } catch (err: any) {
+      orca.log(`folders storage.set failed: ${err?.message ?? err}`)
+      return false
+    }
   }
 
   // --- Compatibility health check & fault isolation ---
@@ -339,17 +361,22 @@ export default function activate(orca: OrcaWorkerApi) {
   }
 
   async function loadStoredFavorites() {
-    const [rawFavs, rawHosts, rawTokenCache] = await Promise.all([
+    const [rawFavs, rawHosts, rawTokenCache, rawFolders] = await Promise.all([
       orca.storage.get(STORAGE_KEY).catch(() => null),
       orca.storage.get(HOSTS_CACHE_KEY).catch(() => null),
       orca.storage.get(TOKEN_CACHE_KEY).catch(() => null),
+      orca.storage.get(FOLDERS_KEY).catch(() => null),
     ])
     favorites = parseStoredFavorites(rawFavs)
+    folders = parseStoredFolders(rawFolders)
     tokenCache = parseStoredTokenCache(rawTokenCache)
     if (Array.isArray(rawHosts) && rawHosts.length > 0 && hosts.length === 0) {
       hosts = rawHosts as unknown as HostInfo[]
     }
   }
+
+  // Changes wait for this, or one made right after a start would overwrite the stored favorites and folders.
+  const storageReady = loadStoredFavorites()
 
   async function updateActiveWorkspaceContext(
     context?: { workspaceId?: string; branch: string; displayName: string } | null,
@@ -956,6 +983,7 @@ export default function activate(orca: OrcaWorkerApi) {
   })
 
   orca.panels.handle('favorites.toggle', async (input: any) => {
+    await storageReady
     const session = input?.session as SessionRecord | undefined
     if (!session || !session.favoriteId) {
       return { ok: false, added: false, favorites } as any
@@ -967,6 +995,7 @@ export default function activate(orca: OrcaWorkerApi) {
   })
 
   orca.panels.handle('favorites.remove', async (input: any) => {
+    await storageReady
     const id = typeof input?.id === 'string' ? input.id : ''
     if (!id) return { ok: false, favorites } as any
     favorites = favorites.filter((f) => f.id !== id)
@@ -975,6 +1004,7 @@ export default function activate(orca: OrcaWorkerApi) {
   })
 
   orca.panels.handle('favorites.update', async (input: any) => {
+    await storageReady
     const id = typeof input?.id === 'string' ? input.id : ''
     if (!id) return { ok: false, favorites } as any
     favorites = updateFavoriteInList(favorites, id, {
@@ -982,6 +1012,20 @@ export default function activate(orca: OrcaWorkerApi) {
     })
     await persistFavorites()
     return { ok: true, favorites } as any
+  })
+
+  orca.panels.handle('folders.apply', async (input: any) => {
+    await storageReady
+    if (!input || typeof input !== 'object') return { ok: false, folders } as any
+    const before = folders
+    const res = applyFolderAction(before, input as FolderAction, new Set(favorites.map((f) => f.id)), randomUUID)
+    if (!res.ok) return res as any
+    folders = res.folders
+    if (!(await persistFolders())) {
+      folders = before
+      return { ok: false, folders, error: '无法在此设备上保存文件夹。' } as any
+    }
+    return res as any
   })
 
   orca.panels.handle('sessions.preview', async (input: any) => {
@@ -1200,7 +1244,7 @@ export default function activate(orca: OrcaWorkerApi) {
 
   // --- Startup ---
   void (async () => {
-    await loadStoredFavorites()
+    await storageReady
     await refreshAll('startup')
   })()
 }

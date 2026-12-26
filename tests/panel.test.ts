@@ -97,9 +97,10 @@ async function loadPanel(
     workbuddyCredits?: Record<string, unknown>
     statsScanning?: boolean
     jumpResult?: Record<string, unknown>
+    folders?: unknown[]
   } = {},
 ) {
-  const ids = ['serverBar', 'viewTabs', 'searchInput', 'searchClear', 'refreshBtn', 'list', 'menuHost', 'toast']
+  const ids = ['serverBar', 'viewTabs', 'searchInput', 'searchClear', 'refreshBtn', 'list', 'menuHost', 'dialogHost', 'newFolderBtn', 'toast']
   const els = new Map(ids.map((id) => [id, new FakeEl(id)]))
   const requests: Array<{ method: string; params: unknown }> = []
   const snapshot = {
@@ -107,6 +108,7 @@ async function loadPanel(
     workspaces: [],
     activeHostKey: 'local',
     favorites,
+    folders: extra.folders ?? [],
     liveSessions: extra.liveSessions ?? [],
     historySessions: extra.historySessions ?? [],
     updatedAt: Date.now(),
@@ -117,6 +119,7 @@ async function loadPanel(
       requests.push({ method, params: params === undefined ? undefined : JSON.parse(JSON.stringify(params)) })
       if (method === 'state.get' || method === 'state.refresh') return snapshot
       if (method === 'sessions.jumpHistory') return extra.jumpResult ?? { ok: true }
+      if (method === 'folders.apply') return { ok: true, folders: extra.folders ?? [], id: null }
       if (method === 'sessions.search') return { results: extra.searchResults ?? [] }
       if (method === 'stats.get' || method === 'stats.refresh') {
         return {
@@ -264,14 +267,14 @@ describe('panel Bot tag', () => {
     }
     const { els } = await loadPanel([botFavorite, fixtureFavorite])
     const list = els.get('list')!.innerHTML
-    const botCard = list.split('<article class="card">')[1]
+    const botCard = list.split('<article class="card"')[1]
     assert.match(botCard, /class="tag tag-bot"[^>]*>[\s\S]*?<span>示例助手<\/span>/)
     assert.doesNotMatch(botCard, /示例工作区/)
     const input = els.get('searchInput')!
     input.value = '示例助手'
     await input.fire('input', {})
     const filtered = els.get('list')!.innerHTML
-    assert.equal(filtered.split('<article class="card">').length - 1, 1)
+    assert.equal(filtered.split('<article class="card"').length - 1, 1)
     assert.match(filtered, /示例 Bot 主聊天/)
   })
 })
@@ -676,5 +679,97 @@ describe('panel tabs and token stats view', () => {
     await els.get('serverBar')!.fire('click', target({ 'data-host': 'env:remote-1' }))
     assert.deepEqual(rows(), [['claude:opus', 50_500_000]])
     assert.doesNotMatch(listEl.innerHTML, /WorkBuddy 每 1000 积分/, 'a host without WorkBuddy usage has no card')
+  })
+})
+
+describe('panel folders', () => {
+  const second = {
+    ...fixtureFavorite,
+    id: 'local::claude::demo-session-002',
+    sessionId: 'demo-session-002',
+    agent: 'claude',
+    title: '示例会话：整理报表',
+  }
+  const remote = { ...second, id: 'demo-host::claude::demo-003', sessionId: 'demo-003', hostKey: 'demo-host', title: '示例会话：服务器任务' }
+  const folder = (id: string, name: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    name,
+    icon: 'Layers',
+    color: null,
+    folded: false,
+    pinned: false,
+    keys: [],
+    ...extra,
+  })
+  const order = (listHtml: string) => [...listHtml.matchAll(/data-(?:folder|favorite)="([^"]+)"/g)].map((m) => m[1])
+
+  it('lists pinned folders, pinned sessions, folders with their sessions, then the rest', async () => {
+    const pinnedLoose = { ...second, id: 'local::claude::demo-pinned', pinned: true }
+    const { els } = await loadPanel([fixtureFavorite, pinnedLoose, second], {
+      folders: [
+        folder('f-top', '置顶夹', { pinned: true }),
+        folder('f-work', '示例夹', { keys: [second.id] }),
+      ],
+    })
+    const list = els.get('list')!.innerHTML
+    assert.deepEqual(order(list), ['f-top', pinnedLoose.id, 'f-work', second.id, fixtureFavorite.id])
+    assert.match(list, /1 个会话/)
+    assert.match(list, /data-folder-add="f-top"[\s\S]*?添加会话/)
+  })
+
+  it('hides the sessions of a folded folder, and opens it while searching', async () => {
+    const { els } = await loadPanel([fixtureFavorite, second], {
+      folders: [folder('f-work', '示例夹', { keys: [second.id], folded: true }), folder('f-empty', '空夹')],
+    })
+    assert.doesNotMatch(els.get('list')!.innerHTML, /整理报表/)
+    const input = els.get('searchInput')!
+    input.value = '报表'
+    await input.fire('input', {})
+    assert.deepEqual(order(els.get('list')!.innerHTML), ['f-work', second.id])
+  })
+
+  it('hides a folder whose sessions are all on another server, but keeps an empty one', async () => {
+    const { els } = await loadPanel([fixtureFavorite, remote], {
+      hosts: [
+        { key: 'local', label: '本机', kind: 'local', online: true },
+        { key: 'demo-host', label: '示例服务器', kind: 'remote', online: true },
+      ],
+      folders: [folder('f-remote', '服务器夹', { keys: [remote.id] }), folder('f-empty', '空夹')],
+    })
+    assert.deepEqual(order(els.get('list')!.innerHTML), ['f-remote', remote.id, 'f-empty', fixtureFavorite.id])
+    await els.get('serverBar')!.fire('click', target({ 'data-host': 'local' }))
+    assert.deepEqual(order(els.get('list')!.innerHTML), ['f-empty', fixtureFavorite.id])
+  })
+
+  it('saves folding, and moves a session from its more menu', async () => {
+    const { els, requests } = await loadPanel([fixtureFavorite, second], {
+      folders: [folder('f-work', '示例夹', { keys: [second.id] })],
+    })
+    await els.get('list')!.fire('click', target({ 'data-folder-row': 'f-work' }))
+    await els.get('list')!.fire('click', target({ 'data-menu-open': 'fav:' + fixtureFavorite.id }))
+    await els.get('menuHost')!.fire('click', target({ 'data-menu-act': 'move' }))
+    const menu = els.get('menuHost')!.innerHTML
+    assert.match(menu, /新建文件夹[\s\S]*?示例夹/)
+    assert.doesNotMatch(menu, /无文件夹/)
+    await els.get('menuHost')!.fire('click', target({ 'data-menu-act': 'move-to', 'data-folder-id': 'f-work' }))
+    assert.deepEqual(
+      requests.filter((r) => r.method === 'folders.apply').map((r) => r.params),
+      [
+        { action: 'fold', id: 'f-work', folded: true },
+        { action: 'move', keys: [fixtureFavorite.id], folderId: 'f-work' },
+      ],
+    )
+  })
+
+  it('offers the folder actions in the order of the Bot folders in Orca', async () => {
+    const { els } = await loadPanel([fixtureFavorite], { folders: [folder('f-a', '甲'), folder('f-b', '乙')] })
+    await els.get('list')!.fire('click', target({ 'data-folder-menu': 'f-a' }))
+    const menu = els.get('menuHost')!.innerHTML
+    assert.deepEqual(
+      [...menu.matchAll(/<span>([^<]+)<\/span>/g)].map((m) => m[1]),
+      ['置顶', '添加会话', '更改图标', '重命名文件夹', '上移', '下移', '删除文件夹'],
+    )
+    assert.match(menu, /data-menu-act="folder-up" disabled/)
+    assert.doesNotMatch(menu, /data-menu-act="folder-down" disabled/)
   })
 })

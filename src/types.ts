@@ -90,6 +90,43 @@ export interface FavoriteItem {
   pinned: boolean
 }
 
+/** An icon name from Orca's folder set, or an emoji, up to two letters, or a small uploaded picture. */
+export type FolderIcon =
+  | string
+  | { type: 'emoji'; emoji: string }
+  | { type: 'letters'; text: string }
+  | { type: 'image'; src: string }
+
+export interface FavoriteFolder {
+  id: string
+  name: string
+  icon: FolderIcon
+  /** `#rrggbb`, or null for the plain look */
+  color: string | null
+  folded: boolean
+  pinned: boolean
+  /** Ids of the favorites filed here */
+  keys: string[]
+}
+
+export type FolderAction =
+  | { action: 'create'; name: string; icon?: unknown; color?: unknown; keys?: string[] }
+  | { action: 'rename'; id: string; name: string }
+  | { action: 'appearance'; id: string; icon?: unknown; color?: unknown }
+  | { action: 'fold'; id: string; folded: boolean }
+  | { action: 'pin'; id: string; pinned: boolean }
+  | { action: 'move'; keys: string[]; folderId: string | null; unfold?: boolean }
+  | { action: 'reorder'; id: string; targetId: string; after: boolean }
+  | { action: 'delete'; id: string }
+
+export interface FolderActionResult {
+  ok: boolean
+  folders: FavoriteFolder[]
+  /** The folder the change ended in, when there is one */
+  id?: string | null
+  error?: string
+}
+
 export interface WorkspaceSnapshot {
   id: string
   kind: 'worktree' | 'folder'
@@ -108,6 +145,7 @@ export interface PanelStateSnapshot {
   activeWorkspaceId: string | null
   activeWorkspaceName: string | null
   favorites: FavoriteItem[]
+  folders: FavoriteFolder[]
   liveSessions: SessionRecord[]
   historySessions: SessionRecord[]
   updatedAt: number

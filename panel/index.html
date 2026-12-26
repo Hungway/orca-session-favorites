@@ -41,6 +41,8 @@
         --cta-bg: #1c1c1a;
         --cta-fg: #ffffff;
         --focus-ring: rgba(28, 28, 26, 0.45);
+        --primary: var(--orca-primary, var(--cta-bg));
+        --primary-fg: var(--orca-primary-foreground, var(--cta-fg));
         --host-local-bg: #edf4fc;
         --host-local-border: rgba(30, 78, 140, 0.24);
         --host-local-fg: #1e4e8c;
@@ -140,6 +142,16 @@
         align-items: center;
         gap: 6px;
         min-width: 0;
+      }
+
+      .header-actions {
+        display: flex;
+        align-items: center;
+        gap: 2px;
+      }
+
+      .icon-btn[hidden] {
+        display: none;
       }
 
       .title-star {
@@ -1216,6 +1228,899 @@
         color: var(--fg);
       }
 
+      /* Folders: rows, menus and dialogs follow the Bot folders in Orca's sidebar. */
+      .folder {
+        --row-hover: color-mix(in srgb, var(--fg) 4%, transparent);
+      }
+
+      .folder-row {
+        position: relative;
+        display: flex;
+        align-items: center;
+        min-height: 48px;
+        padding: 5px 12px;
+        border-bottom: 1px solid var(--border);
+        cursor: pointer;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-tap-highlight-color: transparent;
+      }
+
+      @media (hover: hover) {
+        .folder-row:hover {
+          background: var(--row-hover);
+        }
+      }
+
+      .folder-tile {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        width: 32px;
+        height: 32px;
+        margin-inline-end: 8px;
+        overflow: hidden;
+        border-radius: 8px;
+        background: color-mix(in srgb, var(--fg) 6%, transparent);
+        color: var(--fg-muted);
+        font-size: 18px;
+        line-height: 1;
+      }
+
+      .folder-tile.fill {
+        background: transparent;
+      }
+
+      .folder-tile > svg {
+        width: 16px;
+        height: 16px;
+      }
+
+      .folder-tile.mid {
+        width: 40px;
+        height: 40px;
+        margin-inline-end: 0;
+        border-radius: 10px;
+        font-size: 24px;
+      }
+
+      .folder-tile.mid > svg {
+        width: 20px;
+        height: 20px;
+      }
+
+      .folder-tile.big {
+        width: 64px;
+        height: 64px;
+        margin-inline-end: 0;
+        border-radius: 16px;
+        font-size: 36px;
+      }
+
+      .folder-tile.big > svg {
+        width: 28px;
+        height: 28px;
+      }
+
+      .folder-glyph {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        width: 14px;
+        height: 14px;
+        color: var(--fg-muted);
+        font-size: 12px;
+        line-height: 1;
+      }
+
+      .folder-glyph > svg {
+        width: 14px;
+        height: 14px;
+      }
+
+      .folder-img {
+        width: 100%;
+        height: 100%;
+        border-radius: 22%;
+        object-fit: cover;
+      }
+
+      .folder-letters {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        height: 100%;
+        border-radius: 22%;
+        background: var(--mark-bg-light);
+        color: var(--mark-fg-light);
+        font-weight: 600;
+        line-height: 1;
+        container-type: size;
+      }
+
+      html.dark .folder-letters {
+        background: var(--mark-bg-dark);
+        color: var(--mark-fg-dark);
+      }
+
+      .folder-text {
+        flex: 1;
+        min-width: 0;
+      }
+
+      .folder-name {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        width: 100%;
+        min-width: 0;
+        padding: 0;
+        border: 0;
+        border-radius: 4px;
+        background: transparent;
+        color: color-mix(in srgb, var(--fg) 80%, transparent);
+        font: inherit;
+        font-size: 13px;
+        line-height: 20px;
+        text-align: start;
+        cursor: inherit;
+      }
+
+      .folder-name > span:last-child {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .folder-size {
+        color: var(--fg-muted);
+        font-size: 12px;
+        line-height: 16px;
+      }
+
+      .folder-end {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        flex-shrink: 0;
+        margin-inline-start: 8px;
+        color: var(--fg-muted);
+      }
+
+      .folder-end .icon-btn {
+        color: var(--fg-muted);
+      }
+
+      @media (hover: hover) {
+        .folder-end {
+          opacity: 0;
+        }
+
+        .folder-row:hover .folder-end,
+        .folder-row:focus-within .folder-end,
+        .folder-row.menu-on .folder-end {
+          opacity: 1;
+        }
+      }
+
+      .folder-row[data-open="false"] .chevron-svg {
+        transform: rotate(-90deg);
+      }
+
+      .folder-body .card {
+        padding-inline-start: 24px;
+      }
+
+      .folder-add {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        padding: 8px 12px 8px 24px;
+        border: 0;
+        border-bottom: 1px solid var(--border);
+        background: transparent;
+        color: var(--fg-muted);
+        font: inherit;
+        font-size: 12.5px;
+        text-align: start;
+        cursor: pointer;
+      }
+
+      @media (hover: hover) {
+        .folder-add:hover {
+          background: var(--hover);
+          color: var(--fg);
+        }
+      }
+
+      .folder-row:focus-visible,
+      .folder-name:focus-visible,
+      .folder-add:focus-visible {
+        outline: 2px solid var(--focus-ring);
+        outline-offset: -2px;
+      }
+
+      /* Dragging */
+      body.dragging,
+      body.dragging * {
+        cursor: grabbing !important;
+      }
+
+      .drag-source {
+        opacity: 0.5;
+      }
+
+      .folder[data-drop="inside"] > .folder-row {
+        background: var(--muted);
+      }
+
+      .folder[data-drop="before"] {
+        box-shadow: inset 0 2px var(--primary);
+      }
+
+      .folder[data-drop="after"] {
+        box-shadow: inset 0 -2px var(--primary);
+      }
+
+      .drag-ghost {
+        position: fixed;
+        z-index: 70;
+        display: flex;
+        align-items: center;
+        max-width: 230px;
+        min-height: 36px;
+        padding: 5px 12px 5px 8px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--popover);
+        box-shadow: var(--menu-shadow);
+        font-size: 13px;
+        pointer-events: none;
+      }
+
+      .drag-ghost > span:last-child {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .no-folder-tray {
+        position: sticky;
+        bottom: 0;
+        z-index: 5;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        height: 40px;
+        border-top: 1px solid var(--border);
+        background: var(--bg);
+        color: var(--fg-muted);
+        font-size: 12px;
+      }
+
+      .no-folder-tray[data-drop] {
+        background: var(--muted);
+        color: var(--fg);
+      }
+
+      /* Menus */
+      .menu-item > svg {
+        flex-shrink: 0;
+      }
+
+      .menu-item > span:not(.folder-glyph) {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .menu-item > .menu-end {
+        display: inline-flex;
+        margin-inline-start: auto;
+        color: var(--fg-muted);
+      }
+
+      .menu-item:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+
+      .menu-item:disabled:hover {
+        background: transparent;
+      }
+
+      .menu-item:focus-visible {
+        outline-offset: -2px;
+      }
+
+      .menu-scroll {
+        max-height: 260px;
+        overflow-y: auto;
+      }
+
+      /* Dialogs */
+      .dialog-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 45;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 8px;
+        background: rgb(0 0 0 / 45%);
+        backdrop-filter: blur(2px);
+      }
+
+      .dialog {
+        width: 100%;
+        max-width: 420px;
+        max-height: 100%;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        padding: 16px;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: var(--popover);
+        color: var(--fg);
+        box-shadow: 0 20px 60px rgb(0 0 0 / 28%);
+      }
+
+      .dialog-title {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 600;
+        line-height: 20px;
+      }
+
+      .dialog-desc {
+        margin: 2px 0 0;
+        color: var(--fg-muted);
+        font-size: 12.5px;
+        line-height: 18px;
+        overflow-wrap: anywhere;
+      }
+
+      .dialog-form {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 12px;
+        margin-top: 12px;
+      }
+
+      .dialog-identity {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+      }
+
+      .dialog-identity-text {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 14px;
+        font-weight: 500;
+      }
+
+      .dialog-target {
+        min-width: 0;
+        line-height: 1.35;
+      }
+
+      .dialog-target small {
+        display: block;
+        color: var(--fg-muted);
+        font-size: 12px;
+      }
+
+      .dialog-target strong {
+        display: block;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 15px;
+        font-weight: 600;
+      }
+
+      .tile-btn {
+        position: relative;
+        flex-shrink: 0;
+        padding: 0;
+        border: 0;
+        border-radius: 16px;
+        background: transparent;
+        color: inherit;
+        cursor: pointer;
+      }
+
+      .tile-btn[aria-expanded="true"],
+      .tile-btn:focus-visible {
+        outline: 3px solid color-mix(in srgb, var(--primary) 50%, transparent);
+        outline-offset: 1px;
+      }
+
+      .tile-badge {
+        position: absolute;
+        right: -4px;
+        bottom: -4px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 22px;
+        height: 22px;
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        background: var(--popover);
+        color: var(--fg-muted);
+      }
+
+      .bare-name {
+        flex: 1;
+        min-width: 0;
+        margin-inline-start: 6px;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        color: var(--fg);
+        font: inherit;
+        font-size: 19px;
+        font-weight: 600;
+        line-height: 28px;
+        outline: none;
+      }
+
+      .bare-name::placeholder {
+        color: var(--fg-muted);
+        opacity: 1;
+      }
+
+      .dialog-input {
+        width: 100%;
+        min-width: 0;
+        height: 40px;
+        padding: 0 12px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: transparent;
+        color: var(--fg);
+        font: inherit;
+        font-size: 14px;
+        outline: none;
+      }
+
+      .dialog-input:focus {
+        border-color: var(--primary);
+      }
+
+      .dialog-error {
+        margin: 0;
+        color: var(--danger);
+        font-size: 12px;
+      }
+
+      .dialog-error[hidden] {
+        display: none;
+      }
+
+      .dialog-foot {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-top: 4px;
+      }
+
+      .dialog-btn {
+        height: 32px;
+        padding: 0 14px;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--fg);
+        font: inherit;
+        font-size: 13px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+
+      .dialog-btn.primary {
+        background: var(--primary);
+        color: var(--primary-fg);
+      }
+
+      .dialog-btn.destructive {
+        background: var(--orca-destructive, #dc2626);
+        color: var(--orca-destructive-foreground, #fff);
+      }
+
+      .dialog-btn:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+
+      @media (hover: hover) {
+        .dialog-btn:not(.primary):not(.destructive):hover {
+          background: var(--orca-accent, var(--muted));
+        }
+
+        .dialog-btn.primary:not(:disabled):hover,
+        .dialog-btn.destructive:not(:disabled):hover {
+          opacity: 0.9;
+        }
+      }
+
+      .dialog-btn:focus-visible,
+      .pick-tab:focus-visible,
+      .swatch:focus-visible,
+      .pick-cell:focus-visible,
+      .image-drop:focus-visible,
+      .member-row:focus-visible {
+        outline: 2px solid var(--primary);
+        outline-offset: 1px;
+      }
+
+      /* Icon picker */
+      .pick-tabs {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        padding: 2px;
+        border-radius: 10px;
+        background: var(--orca-muted, var(--muted));
+      }
+
+      .pick-tab {
+        height: 24px;
+        padding: 0;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--fg-muted);
+        font: inherit;
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+
+      .pick-tab[aria-selected="true"] {
+        background: var(--metadata-bg);
+        color: var(--fg);
+        box-shadow: var(--shadow-xs);
+      }
+
+      /* One height for every tab, so switching never moves the tabs or the buttons below. */
+      .pick-body {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        height: 248px;
+        min-height: 0;
+        margin-top: 8px;
+      }
+
+      .swatches,
+      .pick-grid {
+        display: grid;
+        grid-template-columns: repeat(9, minmax(0, 32px));
+        justify-content: space-between;
+      }
+
+      .swatch,
+      .pick-cell {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        height: 32px;
+        padding: 0;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--fg-muted);
+        font: inherit;
+        cursor: pointer;
+      }
+
+      .swatch {
+        position: relative;
+      }
+
+      .swatch > span {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 20px;
+        height: 20px;
+        border-radius: 999px;
+      }
+
+      .swatch[aria-pressed="true"] > span {
+        box-shadow: 0 0 0 2px var(--popover), 0 0 0 4px currentColor;
+      }
+
+      .swatch input[type="color"] {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        opacity: 0;
+        cursor: pointer;
+      }
+
+      .pick-scroll {
+        flex: 1;
+        min-height: 0;
+        margin-inline-end: -10px;
+        padding-inline-end: 10px;
+        padding-bottom: 20px;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent);
+        mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent);
+      }
+
+      .pick-grid {
+        row-gap: 4px;
+      }
+
+      .pick-cell > svg {
+        width: 18px;
+        height: 18px;
+        stroke-width: 1.75;
+      }
+
+      .pick-cell.emoji {
+        font-size: 20px;
+        line-height: 1;
+        content-visibility: auto;
+      }
+
+      @media (hover: hover) {
+        .pick-cell:hover {
+          background: var(--orca-accent, var(--muted));
+          color: var(--fg);
+        }
+      }
+
+      .pick-cell[aria-pressed="true"] {
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        color: var(--fg);
+      }
+
+      .pick-empty {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        height: 100%;
+        color: var(--fg-muted);
+        font-size: 12px;
+      }
+
+      .dialog-search {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-shrink: 0;
+        height: 32px;
+        padding: 0 10px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        color: var(--fg-muted);
+      }
+
+      .dialog-search:focus-within {
+        border-color: var(--primary);
+      }
+
+      .dialog-search input {
+        flex: 1;
+        min-width: 0;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        color: var(--fg);
+        font: inherit;
+        font-size: 12.5px;
+        outline: none;
+      }
+
+      .dialog-search input::placeholder {
+        color: var(--fg-muted);
+      }
+
+      .letters-pane {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        color: var(--fg-muted);
+        font-size: 12px;
+      }
+
+      .letters-input {
+        width: 96px;
+        height: 96px;
+        padding: 0;
+        border: 0;
+        border-radius: 22px;
+        background: var(--mark-bg-light);
+        color: var(--mark-fg-light);
+        font: inherit;
+        font-size: 36px;
+        font-weight: 600;
+        text-align: center;
+        outline: none;
+      }
+
+      html.dark .letters-input {
+        background: var(--mark-bg-dark);
+        color: var(--mark-fg-dark);
+      }
+
+      .letters-input:focus {
+        box-shadow: 0 0 0 2px var(--popover), 0 0 0 4px color-mix(in srgb, var(--primary) 60%, transparent);
+      }
+
+      .image-drop {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        padding: 0 20px;
+        border: 1px dashed color-mix(in srgb, var(--fg) 20%, transparent);
+        border-radius: 10px;
+        background: color-mix(in srgb, var(--fg) 2%, transparent);
+        color: var(--fg);
+        font: inherit;
+        text-align: center;
+        cursor: pointer;
+      }
+
+      .image-drop.over {
+        border-color: var(--primary);
+        background: var(--orca-accent, var(--muted));
+      }
+
+      .image-drop * {
+        pointer-events: none;
+      }
+
+      .image-drop strong {
+        display: block;
+        font-size: 13.5px;
+        font-weight: 500;
+      }
+
+      .image-drop small {
+        color: var(--fg-muted);
+        font-size: 12px;
+      }
+
+      .image-drop small.bad {
+        color: var(--danger);
+      }
+
+      .image-drop-mark {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 40px;
+        height: 40px;
+        border-radius: 999px;
+        background: color-mix(in srgb, var(--fg) 6%, transparent);
+        color: var(--fg-muted);
+      }
+
+      .image-drop-mark.has-image {
+        width: 80px;
+        height: 80px;
+        border-radius: 0;
+        background: transparent;
+      }
+
+      /* Session picker */
+      .member-list {
+        max-height: min(320px, 44vh);
+        padding: 4px;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+      }
+
+      .member-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        min-height: 44px;
+        padding: 4px 8px;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--fg);
+        font: inherit;
+        text-align: start;
+        cursor: pointer;
+      }
+
+      @media (hover: hover) {
+        .member-row:hover {
+          background: var(--orca-accent, var(--muted));
+        }
+      }
+
+      .member-text {
+        flex: 1;
+        min-width: 0;
+      }
+
+      .member-text > span {
+        display: block;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 13px;
+        line-height: 20px;
+      }
+
+      .member-text > span + span {
+        color: var(--fg-muted);
+        font-size: 12px;
+        line-height: 16px;
+      }
+
+      .member-parent {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        flex-shrink: 0;
+        max-width: 84px;
+        color: var(--fg-muted);
+        font-size: 12px;
+      }
+
+      .member-parent > span:last-child {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .check-box {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        width: 16px;
+        height: 16px;
+        border: 1px solid var(--fg-muted);
+        border-radius: 5px;
+        color: transparent;
+      }
+
+      .member-row[aria-checked="true"] .check-box {
+        border-color: var(--primary);
+        background: var(--primary);
+        color: var(--primary-fg);
+      }
+
+      .member-none {
+        padding: 28px 12px;
+        color: var(--fg-muted);
+        font-size: 12.5px;
+        text-align: center;
+      }
+
       /* Toast */
       .toast {
         position: fixed;
@@ -1255,18 +2160,23 @@
           </svg>
           <span class="title">会话收藏</span>
         </div>
-        <button
-          id="refreshBtn"
-          class="icon-btn"
-          type="button"
-          title="刷新各服务器会话"
-          aria-label="刷新各服务器会话"
-        >
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-            <path d="M21 3v6h-6" />
-          </svg>
-        </button>
+        <div class="header-actions">
+          <button id="newFolderBtn" class="icon-btn" type="button" title="新建文件夹" aria-label="新建文件夹">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 10v6"/><path d="M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+          </button>
+          <button
+            id="refreshBtn"
+            class="icon-btn"
+            type="button"
+            title="刷新各服务器会话"
+            aria-label="刷新各服务器会话"
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+              <path d="M21 3v6h-6" />
+            </svg>
+          </button>
+        </div>
       </header>
 
       <div id="serverBar" class="segmented" role="tablist" aria-label="服务器筛选"></div>
@@ -1298,8 +2208,10 @@
 
     <main id="list" class="list" aria-live="polite"></main>
     <div id="menuHost"></div>
+    <div id="dialogHost"></div>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
+    <script src="./folder-icons.js"></script>
     <script>
       (function () {
         const state = {
@@ -1309,6 +2221,7 @@
           activeWorkspaceId: null,
           activeWorkspaceName: null,
           favorites: [],
+          folders: [],
           liveSessions: [],
           historySessions: [],
           updatedAt: 0,
@@ -1333,7 +2246,9 @@
           handoffSubmitting: false,
           lastHandoffAgentByHost: {},
           jumpingTitle: false,
-          menu: null, // { cardKey, x, y }
+          menu: null, // { cardKey, page } or { folderId }, with x, y and pointer (opened by a right click)
+          dialog: null, // the open folder dialog
+          searchFolderExpansion: new Map(),
           multiTurnOnly: false,
           historyGroupExpansion: new Map(),
           searchGroupExpansion: new Map(),
@@ -1360,6 +2275,8 @@
           refreshBtn: document.getElementById('refreshBtn'),
           list: document.getElementById('list'),
           menuHost: document.getElementById('menuHost'),
+          dialogHost: document.getElementById('dialogHost'),
+          newFolderBtn: document.getElementById('newFolderBtn'),
           toast: document.getElementById('toast'),
         }
 
@@ -1482,6 +2399,34 @@
           star: '<svg class="star-icon" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l2.92 5.91 6.53.95-4.72 4.6 1.11 6.5L12 17.39 6.16 20.46l1.11-6.5-4.72-4.6 6.53-.95L12 2.5z"/></svg>',
           pin: '<svg width="11.5" height="11.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>',
           copy: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+        }
+
+        // Shapes from Lucide 0.577.0 (ISC License), the icon set Orca uses.
+        const LUCIDE = {
+          FolderInput: '<path d="M2 9V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-1"/><path d="M2 13h10"/><path d="m9 16 3-3-3-3"/>',
+          FolderPlus: '<path d="M12 10v6"/><path d="M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+          FolderMinus: '<path d="M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+          Check: '<path d="M20 6 9 17l-5-5"/>',
+          Palette: '<path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z"/><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/>',
+          Pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
+          ArrowUp: '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
+          ArrowDown: '<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>',
+          Trash2: '<path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+          Pin: '<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
+          PinOff: '<path d="M12 17v5"/><path d="M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89"/><path d="m2 2 20 20"/><path d="M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11"/>',
+          Plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+          Pipette: '<path d="m12 9-8.414 8.414A2 2 0 0 0 3 18.828v1.344a2 2 0 0 1-.586 1.414A2 2 0 0 1 3.828 21h1.344a2 2 0 0 0 1.414-.586L15 12"/><path d="m18 9 .4.4a1 1 0 1 1-3 3l-3.8-3.8a1 1 0 1 1 3-3l.4.4 3.4-3.4a1 1 0 1 1 3 3z"/><path d="m2 22 .414-.414"/>',
+          ImagePlus: '<path d="M16 5h6"/><path d="M19 2v6"/><path d="M21 11.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7.5"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/><circle cx="9" cy="9" r="2"/>',
+          ChevronLeft: '<path d="m15 18-6-6 6-6"/>',
+          Search: '<path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/>',
+        }
+
+        function lucide(name, size) {
+          return (
+            '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+            LUCIDE[name] +
+            '</svg>'
+          )
         }
 
         function favoriteIdSet() {
@@ -2371,7 +3316,9 @@
               '</button>'
 
           return (
-            '<article class="card">' +
+            '<article class="card" data-card="' + escapeHtml(cardKey) + '"' +
+            (isFavTab ? ' data-favorite="' + escapeHtml(item.id) + '"' : '') +
+            '>' +
             '<div class="card-head">' +
             '<button class="card-title-btn" type="button" data-copy-title="' +
             escapeHtml(cardKey) +
@@ -2409,42 +3356,21 @@
           )
         }
 
-        function renderMenu() {
-          if (!state.menu) {
-            els.menuHost.innerHTML = ''
-            return
-          }
-          const entry = cardIndex.get(state.menu.cardKey)
-          if (!entry) {
-            state.menu = null
-            els.menuHost.innerHTML = ''
-            return
-          }
-          const item = entry.item
+        function cardMenuHtml(entry) {
           const fav = state.favorites.find((f) => f.id === entry.favoriteId)
           const isStarred = Boolean(fav)
           const isExpanded = state.expandedKey === state.menu.cardKey
-
-          const menuWidth = 176
-          const menuHeight = isStarred ? 204 : 168
-          const left = Math.max(8, Math.min(window.innerWidth - menuWidth - 8, state.menu.x - menuWidth + 24))
-          const top = Math.max(8, Math.min(window.innerHeight - menuHeight - 8, state.menu.y + 4))
 
           const favItems = isStarred
             ? '<button class="menu-item" type="button" data-menu-act="pin">' +
               ICONS.pin +
               '<span>' +
               (fav.pinned ? '取消置顶' : '置顶收藏') +
-              '</span></button>'
+              '</span></button>' +
+              menuItem('move', lucide('FolderInput', 14), '移至文件夹', { end: ICONS.groupChevron })
             : ''
 
-          els.menuHost.innerHTML =
-            '<div class="menu-backdrop" data-menu-close="1"></div>' +
-            '<div class="menu" role="menu" style="left:' +
-            left +
-            'px;top:' +
-            top +
-            'px">' +
+          return (
             '<button class="menu-item" type="button" data-menu-act="handoff">' +
             ICONS.handoff +
             '<span>交接给智能体…</span></button>' +
@@ -2468,8 +3394,36 @@
             ICONS.star +
             '<span>' +
             (isStarred ? '取消收藏' : '加入收藏') +
-            '</span></button>' +
-            '</div>'
+            '</span></button>'
+          )
+        }
+
+        function menuHtml() {
+          const { folderId, cardKey, page } = state.menu
+          if (folderId) {
+            const folder = folderById(folderId)
+            return folder ? folderMenuHtml(folder) : ''
+          }
+          const entry = cardIndex.get(cardKey)
+          if (!entry) return ''
+          return page === 'folders' ? moveMenuHtml(entry.favoriteId) : cardMenuHtml(entry)
+        }
+
+        function renderMenu() {
+          const html = state.menu ? menuHtml() : ''
+          if (!html) {
+            state.menu = null
+            els.menuHost.innerHTML = ''
+            return
+          }
+          els.menuHost.innerHTML =
+            '<div class="menu-backdrop" data-menu-close="1"></div><div class="menu" role="menu">' + html + '</div>'
+          const menu = els.menuHost.querySelector('.menu')
+          if (!menu) return
+          const { x, y, pointer } = state.menu
+          const left = pointer ? x : x - menu.offsetWidth + 24
+          menu.style.left = Math.max(8, Math.min(window.innerWidth - menu.offsetWidth - 8, left)) + 'px'
+          menu.style.top = Math.max(8, Math.min(window.innerHeight - menu.offsetHeight - 8, y + (pointer ? 0 : 4))) + 'px'
         }
 
         function renderList() {
@@ -2486,7 +3440,8 @@
             const list = state.favorites.filter((f) =>
               matchesFilter(f, state.selectedHost, state.query),
             )
-            if (list.length === 0) {
+            // Folders are shown even while they are all empty, but not beside an unsuccessful search.
+            if (list.length === 0 && (state.query.trim() || state.folders.length === 0 || state.favorites.length > 0)) {
               const hostObj = getSelectedHostObj()
               const scopeName = hostObj ? '「' + hostObj.label + '」' : ''
               els.list.innerHTML =
@@ -2506,18 +3461,16 @@
               return
             }
             const favDupKeys = findDuplicateTitleKeys(list)
-            els.list.innerHTML = list
-              .map((f) => {
-                const key = 'fav:' + f.id
-                cardIndex.set(key, { item: f, favoriteId: f.id, isFavTab: true })
-                return renderCard(key, f, {
-                  isFavTab: true,
-                  starred: true,
-                  live: liveMap.get(f.id) || null,
-                  showStartTime: favDupKeys.has(titleDisambigKey(f)),
-                })
+            els.list.innerHTML = renderFavoriteTree(list, (f) => {
+              const key = 'fav:' + f.id
+              cardIndex.set(key, { item: f, favoriteId: f.id, isFavTab: true })
+              return renderCard(key, f, {
+                isFavTab: true,
+                starred: true,
+                live: liveMap.get(f.id) || null,
+                showStartTime: favDupKeys.has(titleDisambigKey(f)),
               })
-              .join('')
+            })
             return
           }
 
@@ -3004,6 +3957,9 @@
         }
 
         function renderAll() {
+          // A redraw would remove what is being dragged; endDrag() draws the latest state.
+          if (drag?.active) return
+          if (els.newFolderBtn) els.newFolderBtn.hidden = state.selectedView !== 'favorites'
           renderServerBar()
           renderViewTabs()
           renderHealthNotice()
@@ -3020,6 +3976,7 @@
           state.activeWorkspaceId = snap.activeWorkspaceId || null
           state.activeWorkspaceName = snap.activeWorkspaceName || null
           state.favorites = Array.isArray(snap.favorites) ? snap.favorites : []
+          state.folders = Array.isArray(snap.folders) ? snap.folders : []
           state.liveSessions = Array.isArray(snap.liveSessions) ? snap.liveSessions : []
           state.historySessions = Array.isArray(snap.historySessions) ? snap.historySessions : []
           state.updatedAt = snap.updatedAt || Date.now()
@@ -3208,6 +4165,945 @@
           }
         }
 
+        // --- Folders (rows, menus and dialogs like the Bot folders in Orca's sidebar) ---
+
+        const FOLDER_COLORS = ['#ef4444', '#f97316', '#eab308', '#22c55e', '#14b8a6', '#8b5cf6', '#ec4899']
+        const NO_FOLDER = '无文件夹'
+        const FOLDER_STALE = '无法应用更改。请重新打开文件夹后重试。'
+        const EMOJI_PAGE = 270
+
+        function folderById(id) {
+          return state.folders.find((f) => f.id === id) || null
+        }
+
+        function folderOf(favoriteId) {
+          return state.folders.find((f) => f.keys.includes(favoriteId)) || null
+        }
+
+        function folderNameKey(name) {
+          return String(name || '').trim().normalize('NFKC').toLowerCase()
+        }
+
+        // Letter marks: a wash of the folder color with letters in a deeper or brighter shade of it.
+        function markStyle(color) {
+          const base = /^#[0-9a-f]{6}$/i.test(color || '') ? color : '#737373'
+          const rgb = [1, 3, 5].map((i) => parseInt(base.slice(i, i + 2), 16))
+          const lum = (c) => {
+            const [r, g, b] = c.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4))
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
+          }
+          const contrast = (a, b) => {
+            const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x)
+            return (hi + 0.05) / (lo + 0.05)
+          }
+          const vars = (scheme) => {
+            const dark = scheme === 'dark'
+            const surface = dark ? 53 : 234
+            const shift = (by) => rgb.map((v) => Math.round(v + ((dark ? 255 : 0) - v) * by))
+            const wash = (dark ? lum(rgb) < 0.06 : lum(rgb) > 0.85) ? shift(0.6) : rgb
+            const back = wash.map((v) => Math.round(v * 0.2 + surface * 0.8))
+            let by = 0.6
+            while (by < 1 && contrast(shift(by), back) < 6) by = Math.min(1, by + 0.05)
+            return (
+              '--mark-bg-' + scheme + ':rgba(' + wash.join(',') + ',.2);--mark-fg-' + scheme + ':rgb(' + shift(by).join(',') + ');'
+            )
+          }
+          return vars('light') + vars('dark')
+        }
+
+        function graphemes(text) {
+          return typeof Intl !== 'undefined' && Intl.Segmenter
+            ? Array.from(new Intl.Segmenter().segment(String(text || '')), (s) => s.segment)
+            : Array.from(String(text || ''))
+        }
+
+        /** The first character of a Chinese name, else the initials or first two letters. */
+        function suggestLetters(name) {
+          const words = (String(name || '').toUpperCase().match(/[\p{L}\p{N}]+/gu) || []).map(graphemes)
+          if (!words.length) return ''
+          const [first, second] = words
+          if (!/[A-Z0-9]/.test(first[0])) return first[0]
+          const next = second && /[A-Z0-9]/.test(second[0]) ? second[0] : first[1]
+          return first[0] + (next && /[A-Z0-9]/.test(next) ? next : '')
+        }
+
+        function folderSvg(name) {
+          const shapes = window.FOLDER_ICONS || {}
+          return (
+            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+            (shapes[name] || shapes.Layers || '') +
+            '</svg>'
+          )
+        }
+
+        function folderIconHtml(look) {
+          const icon = look.icon
+          if (typeof icon === 'string') return folderSvg(icon)
+          if (icon?.type === 'emoji') return '<span>' + escapeHtml(icon.emoji) + '</span>'
+          if (icon?.type === 'image') return '<img class="folder-img" alt="" draggable="false" src="' + escapeHtml(icon.src) + '">'
+          if (icon?.type === 'letters') {
+            const size = graphemes(icon.text).length > 1 ? 52 : 68
+            return (
+              '<span class="folder-letters" style="' + markStyle(look.color) + '"><span style="font-size:' + size + 'cqh">' +
+              escapeHtml(icon.text) +
+              '</span></span>'
+            )
+          }
+          return folderSvg('Layers')
+        }
+
+        function folderTile(look, size) {
+          const icon = look.icon
+          const fills = icon && (icon.type === 'image' || icon.type === 'letters')
+          const tint =
+            typeof icon === 'string' && look.color
+              ? ' style="color:' + escapeHtml(look.color) + ';background:color-mix(in srgb, ' + escapeHtml(look.color) + ' 15%, transparent)"'
+              : ''
+          return (
+            '<span class="folder-tile' + (size ? ' ' + size : '') + (fills ? ' fill' : '') + '"' + tint + '>' +
+            folderIconHtml(look) +
+            '</span>'
+          )
+        }
+
+        function folderGlyph(look) {
+          const tint = typeof look.icon === 'string' && look.color ? ' style="color:' + escapeHtml(look.color) + '"' : ''
+          return '<span class="folder-glyph"' + tint + '>' + folderIconHtml(look) + '</span>'
+        }
+
+        function renderFolder(folder, members, open, cardsHtml) {
+          const id = escapeHtml(folder.id)
+          const menuOn = state.menu?.folderId === folder.id
+          return (
+            '<section class="folder" data-folder="' + id + '">' +
+            '<div class="folder-row' + (menuOn ? ' menu-on' : '') + '" data-folder-row="' + id + '" data-open="' + String(open) + '">' +
+            folderTile(folder) +
+            '<div class="folder-text">' +
+            '<button class="folder-name" type="button" aria-expanded="' + String(open) + '" title="' + escapeHtml(folder.name) + '">' +
+            (folder.pinned ? '<span class="pin-mark" title="已置顶">' + ICONS.pin + '</span>' : '') +
+            '<span>' + escapeHtml(folder.name) + '</span></button>' +
+            '<div class="folder-size num">' + members.length + ' 个会话</div>' +
+            '</div>' +
+            '<span class="folder-end">' +
+            '<button class="icon-btn" type="button" data-folder-menu="' + id + '" title="' + escapeHtml(folder.name) + ' 的选项" aria-label="' + escapeHtml(folder.name) + ' 的选项">' +
+            ICONS.more +
+            '</button>' +
+            ICONS.chevron +
+            '</span>' +
+            '</div>' +
+            (open
+              ? '<div class="folder-body">' +
+                (cardsHtml ||
+                  '<button class="folder-add" type="button" data-folder-add="' + id + '">' + lucide('Plus', 14) + '<span>添加会话</span></button>') +
+                '</div>'
+              : '') +
+            '</section>'
+          )
+        }
+
+        /** Pinned folders and sessions first, then folders, then the sessions outside any folder. */
+        function renderFavoriteTree(list, cardHtml) {
+          const searching = Boolean(state.query.trim())
+          const known = new Set(state.favorites.map((f) => f.id))
+          const filed = new Set()
+          const folderHtml = { pinned: '', rest: '' }
+          for (const folder of state.folders) {
+            const keys = new Set(folder.keys)
+            const members = list.filter((f) => keys.has(f.id))
+            for (const f of members) filed.add(f.id)
+            // A folder without matches is hidden, but an empty one stays, or nothing could be added to it.
+            if (!members.length && (searching || folder.keys.some((key) => known.has(key)))) continue
+            const open = searching ? state.searchFolderExpansion.get(folder.id) ?? true : !folder.folded
+            folderHtml[folder.pinned ? 'pinned' : 'rest'] += renderFolder(
+              folder,
+              members,
+              open,
+              open ? members.map(cardHtml).join('') : '',
+            )
+          }
+          const loose = list.filter((f) => !filed.has(f.id))
+          return (
+            folderHtml.pinned +
+            loose.filter((f) => f.pinned).map(cardHtml).join('') +
+            folderHtml.rest +
+            loose.filter((f) => !f.pinned).map(cardHtml).join('')
+          )
+        }
+
+        async function applyFolders(action) {
+          try {
+            const res = await window.orca.plugin.request('folders.apply', action)
+            if (Array.isArray(res?.folders)) state.folders = res.folders
+            return res?.ok ? res : { ok: false, error: res?.error || FOLDER_STALE }
+          } catch {
+            return { ok: false, error: '无法在此设备上保存文件夹。' }
+          }
+        }
+
+        async function changeFolders(action, done) {
+          const res = await applyFolders(action)
+          renderAll()
+          if (!res.ok) showToast(res.error, 'error')
+          else if (done) showToast(done)
+          return res
+        }
+
+        function toggleFolder(id) {
+          const folder = folderById(id)
+          if (!folder) return
+          if (state.query.trim()) {
+            state.searchFolderExpansion.set(id, !(state.searchFolderExpansion.get(id) ?? true))
+            renderList()
+            return
+          }
+          folder.folded = !folder.folded
+          renderList()
+          void applyFolders({ action: 'fold', id, folded: folder.folded }).then((res) => {
+            if (!res.ok) {
+              renderAll()
+              showToast(res.error, 'error')
+            }
+          })
+        }
+
+        function shiftTarget(folder, step) {
+          const kind = state.folders.filter((f) => f.pinned === folder.pinned)
+          return kind[kind.findIndex((f) => f.id === folder.id) + step] || null
+        }
+
+        function menuItem(act, icon, label, extra) {
+          return (
+            '<button class="menu-item' + (extra?.danger ? ' danger' : '') + '" type="button" role="menuitem" data-menu-act="' + act + '"' +
+            (extra?.folderId ? ' data-folder-id="' + escapeHtml(extra.folderId) + '"' : '') +
+            (extra?.disabled ? ' disabled' : '') +
+            '>' + icon + '<span>' + escapeHtml(label) + '</span>' +
+            (extra?.end ? '<span class="menu-end">' + extra.end + '</span>' : '') +
+            '</button>'
+          )
+        }
+
+        function folderMenuHtml(folder) {
+          return (
+            menuItem('folder-pin', lucide(folder.pinned ? 'PinOff' : 'Pin', 14), folder.pinned ? '取消置顶' : '置顶') +
+            menuItem('folder-add', lucide('FolderInput', 14), '添加会话') +
+            menuItem('folder-icon', lucide('Palette', 14), '更改图标') +
+            menuItem('folder-rename', lucide('Pencil', 14), '重命名文件夹') +
+            '<div class="menu-sep"></div>' +
+            menuItem('folder-up', lucide('ArrowUp', 14), '上移', { disabled: !shiftTarget(folder, -1) }) +
+            menuItem('folder-down', lucide('ArrowDown', 14), '下移', { disabled: !shiftTarget(folder, 1) }) +
+            '<div class="menu-sep"></div>' +
+            menuItem('folder-delete', lucide('Trash2', 14), '删除文件夹', { danger: true })
+          )
+        }
+
+        function moveMenuHtml(favoriteId) {
+          const current = folderOf(favoriteId)
+          return (
+            menuItem('move-back', lucide('ChevronLeft', 14), '移至文件夹') +
+            '<div class="menu-sep"></div>' +
+            menuItem('move-new', lucide('FolderPlus', 14), '新建文件夹') +
+            (current ? menuItem('move-none', lucide('FolderMinus', 14), NO_FOLDER) : '') +
+            (state.folders.length
+              ? '<div class="menu-sep"></div><div class="menu-scroll">' +
+                state.folders
+                  .map((f) =>
+                    menuItem('move-to', folderGlyph(f), f.name, {
+                      folderId: f.id,
+                      disabled: f === current,
+                      end: f === current ? lucide('Check', 14) : '',
+                    }),
+                  )
+                  .join('') +
+                '</div>'
+              : '')
+          )
+        }
+
+        async function runFolderMenu(act, folder) {
+          if (act === 'folder-pin') {
+            await changeFolders({ action: 'pin', id: folder.id, pinned: !folder.pinned })
+          } else if (act === 'folder-up' || act === 'folder-down') {
+            const step = act === 'folder-up' ? -1 : 1
+            const target = shiftTarget(folder, step)
+            if (target) await changeFolders({ action: 'reorder', id: folder.id, targetId: target.id, after: step > 0 })
+          } else {
+            openFolderDialog({ kind: act.slice('folder-'.length), folder })
+          }
+        }
+
+        // --- Folder dialogs ---
+
+        const dialogEl = (selector) => els.dialogHost?.querySelector(selector) || null
+
+        function openFolderDialog({ kind, folder, keys }) {
+          state.menu = null
+          renderMenu()
+          state.dialog = {
+            kind,
+            folder: folder || null,
+            keys: new Set(keys || []),
+            name: folder?.name || '',
+            icon: folder?.icon ?? 'Layers',
+            color: folder?.color || null,
+            tab: 'icon',
+            picking: kind === 'icon',
+            query: '',
+            emojiQuery: '',
+            emojiShown: EMOJI_PAGE,
+            saving: false,
+            error: '',
+            imageError: false,
+            beforeLetters: null,
+          }
+          const icon = state.dialog.icon
+          if (typeof icon !== 'string') state.dialog.tab = icon.type
+          renderDialog()
+        }
+
+        function closeFolderDialog() {
+          if (!state.dialog || state.dialog.saving) return
+          state.dialog = null
+          renderDialog()
+        }
+
+        function dialogNaming(d) {
+          return d.kind === 'new' || d.kind === 'rename'
+        }
+
+        function dialogNameTaken(d) {
+          const key = folderNameKey(d.name)
+          return (
+            dialogNaming(d) &&
+            Boolean(key) &&
+            (key === folderNameKey(NO_FOLDER) ||
+              state.folders.some((f) => f.id !== d.folder?.id && folderNameKey(f.name) === key))
+          )
+        }
+
+        function dialogMembers(d) {
+          const inside = new Set(folderById(d.folder?.id)?.keys || [])
+          return state.favorites.filter((f) => !inside.has(f.id))
+        }
+
+        function dialogSubmitLabel(d) {
+          if (d.kind === 'new') return '创建文件夹'
+          if (d.kind === 'delete') return '删除文件夹'
+          if (d.kind === 'add') return d.keys.size ? '移动（' + d.keys.size + '）' : '移动'
+          return '保存'
+        }
+
+        function swatchesHtml(d) {
+          const custom = d.color && !FOLDER_COLORS.includes(d.color)
+          const cell = (value, label, on, dot, inner) =>
+            '<button class="swatch" type="button" data-color="' + value + '" aria-pressed="' + String(on) + '" title="' + label + '" aria-label="' + label + '" style="color:' + dot + '"><span style="background:' + dot + '"></span>' + (inner || '') + '</button>'
+          return (
+            '<div class="swatches">' +
+            cell('', '无颜色', !d.color, 'var(--fg-muted)') +
+            FOLDER_COLORS.map((c) => cell(c, '使用文件夹颜色 ' + c, d.color === c, c)).join('') +
+            '<label class="swatch" aria-pressed="' + String(Boolean(custom)) + '" title="选择自定义文件夹颜色"' + (custom ? ' style="color:' + escapeHtml(d.color) + '"' : '') + '>' +
+            (custom
+              ? '<span style="background:' + escapeHtml(d.color) + '"></span>'
+              : '<span style="background:color-mix(in srgb, var(--fg) 8%, transparent)">' + lucide('Pipette', 12) + '</span>') +
+            '<input type="color" data-color-custom aria-label="选择自定义文件夹颜色" value="' + escapeHtml(d.color || '#737373') + '"></label>' +
+            '</div>'
+          )
+        }
+
+        function iconCellsHtml(d) {
+          return Object.keys(window.FOLDER_ICONS || {})
+            .map((name) => {
+              const on = d.icon === name
+              const tint = on && d.color ? ' style="color:' + escapeHtml(d.color) + ';background:color-mix(in srgb, ' + escapeHtml(d.color) + ' 15%, transparent)"' : ''
+              return '<button class="pick-cell" type="button" data-icon="' + name + '" title="' + name + '" aria-label="' + name + '" aria-pressed="' + String(on) + '"' + tint + '>' + folderSvg(name) + '</button>'
+            })
+            .join('')
+        }
+
+        function matchingEmoji(d) {
+          const all = window.FOLDER_EMOJI || []
+          const terms = d.emojiQuery.trim().toLowerCase().split(/\s+/).filter(Boolean)
+          if (!terms.length) return all
+          return all.filter(([emoji, name, words]) => {
+            const text = (emoji + ' ' + name + ' ' + words).toLowerCase()
+            return terms.every((term) => text.includes(term))
+          })
+        }
+
+        function emojiCellsHtml(d) {
+          if (!window.FOLDER_EMOJI) return '<div class="pick-empty">正在加载…</div>'
+          const found = matchingEmoji(d)
+          if (!found.length) return '<div class="pick-empty">没有匹配的表情符号</div>'
+          const chosen = d.icon?.type === 'emoji' ? d.icon.emoji : ''
+          return (
+            '<div class="pick-grid">' +
+            found
+              .slice(0, d.emojiShown)
+              .map(
+                ([emoji, name]) =>
+                  '<button class="pick-cell emoji" type="button" data-emoji="' + emoji + '" title="' + escapeHtml(name) + '" aria-label="' + escapeHtml(name) + '" aria-pressed="' + String(emoji === chosen) + '">' + emoji + '</button>',
+              )
+              .join('') +
+            '</div>'
+          )
+        }
+
+        function pickerBodyHtml(d) {
+          if (d.tab === 'icon') {
+            return '<div data-swatches>' + swatchesHtml(d) + '</div><div class="pick-scroll"><div class="pick-grid" data-icon-grid>' + iconCellsHtml(d) + '</div></div>'
+          }
+          if (d.tab === 'emoji') {
+            return (
+              '<label class="dialog-search">' + lucide('Search', 14) +
+              '<input type="text" data-emoji-query aria-label="搜索表情符号" placeholder="搜索表情符号" autocomplete="off" spellcheck="false" value="' + escapeHtml(d.emojiQuery) + '"></label>' +
+              '<div class="pick-scroll" data-emoji-scroll>' + emojiCellsHtml(d) + '</div>'
+            )
+          }
+          if (d.tab === 'letters') {
+            const text = d.icon?.type === 'letters' ? d.icon.text : ''
+            return (
+              '<div data-swatches>' + swatchesHtml(d) + '</div>' +
+              '<div class="letters-pane"><input class="letters-input" type="text" data-letters aria-label="最多 2 个字母" autocomplete="off" spellcheck="false" placeholder="' + escapeHtml(suggestLetters(d.name)) + '" value="' + escapeHtml(text) + '" style="' + markStyle(d.color) + '"><span>最多 2 个字母</span></div>'
+            )
+          }
+          const image = d.icon?.type === 'image'
+          return (
+            '<input type="file" data-image-file accept="image/png,image/jpeg,image/webp" hidden>' +
+            '<button class="image-drop" type="button" data-image-pick>' +
+            '<span class="image-drop-mark' + (image ? ' has-image' : '') + '">' + (image ? folderIconHtml(d) : lucide('ImagePlus', 20)) + '</span>' +
+            '<span><strong>' + (image ? '拖放图片或点击即可替换' : '拖放图片或点击选择') + '</strong>' +
+            (d.imageError
+              ? '<small class="bad" role="alert">无法加载此图片。请换一个文件试试。</small>'
+              : '<small>PNG、JPEG 或 WebP，最大 10 MB</small>') +
+            '</span></button>'
+          )
+        }
+
+        function pickerHtml(d) {
+          const tabs = [['icon', '图标'], ['emoji', '表情符号'], ['letters', '字母'], ['image', '图片']]
+          return (
+            '<div class="pick-tabs" role="tablist">' +
+            tabs
+              .map(
+                ([id, label]) =>
+                  '<button class="pick-tab" type="button" role="tab" data-pick-tab="' + id + '" aria-selected="' + String(d.tab === id) + '">' + label + '</button>',
+              )
+              .join('') +
+            '</div><div class="pick-body">' + pickerBodyHtml(d) + '</div>'
+          )
+        }
+
+        function memberRowsHtml(d) {
+          const all = dialogMembers(d)
+          if (!all.length) return '<div class="member-none">没有其他可用的会话。</div>'
+          const terms = searchTerms(d.query)
+          const manyHosts = new Set(all.map((f) => f.hostKey)).size > 1
+          const rows = all.filter((f) => {
+            const text = [f.title, folderOf(f.id)?.name, f.hostLabel, shortAgentLabel(f.agent), f.workspaceName].join(' ').toLowerCase()
+            return terms.every((term) => text.includes(term.toLowerCase()))
+          })
+          if (!rows.length) return '<div class="member-none">没有匹配的会话</div>'
+          return rows
+            .map((f) => {
+              const parent = folderOf(f.id)
+              const detail = [shortAgentLabel(f.agent), manyHosts ? f.hostLabel : '', f.workspaceName].filter(Boolean).join(' · ')
+              return (
+                '<button class="member-row" type="button" role="checkbox" data-member="' + escapeHtml(f.id) + '" aria-checked="' + String(d.keys.has(f.id)) + '">' +
+                '<span class="member-text"><span title="' + escapeHtml(f.title) + '">' + escapeHtml(f.title) + '</span><span>' + escapeHtml(detail) + '</span></span>' +
+                (parent ? '<span class="member-parent" title="' + escapeHtml(parent.name) + '">' + folderGlyph(parent) + '<span>' + escapeHtml(parent.name) + '</span></span>' : '') +
+                '<span class="check-box">' + lucide('Check', 12) + '</span></button>'
+              )
+            })
+            .join('')
+        }
+
+        function dialogHtml(d) {
+          const title = { new: '新建文件夹', rename: '重命名文件夹', icon: '更改图标', add: '添加会话', delete: '删除文件夹' }[d.kind]
+          const desc =
+            d.kind === 'delete'
+              ? '要删除“' + d.name + '”吗？会话会移回顶层，所有收藏都会保留。'
+              : d.kind !== 'new'
+                ? ''
+                : d.keys.size
+                  ? '将所选会话移至新文件夹（' + d.keys.size + '）。'
+                  : '将相关的会话归在一起，显示在已收藏中。'
+          const nameField = (cls) =>
+            '<input class="' + cls + '" type="text" data-dialog-name maxlength="55" aria-label="文件夹名称" placeholder="文件夹名称" autocomplete="off" spellcheck="false" value="' + escapeHtml(d.name) + '">'
+          const identity =
+            d.kind === 'new'
+              ? '<button class="tile-btn" type="button" data-pick-toggle aria-label="更改图标" title="更改图标" aria-expanded="' + String(d.picking) + '"><span data-tile="big">' + folderTile(d, 'big') + '</span><span class="tile-badge">' + lucide('Pencil', 12) + '</span></button>' + nameField('bare-name')
+              : d.kind === 'rename'
+                ? nameField('dialog-input')
+                : d.kind === 'icon'
+                  ? '<span data-tile="mid">' + folderTile(d, 'mid') + '</span><span class="dialog-identity-text">' + escapeHtml(d.name) + '</span>'
+                  : d.kind === 'add'
+                    ? folderTile(d, 'mid') + '<span class="dialog-target"><small>移至</small><strong title="' + escapeHtml(d.name) + '">' + escapeHtml(d.name) + '</strong></span>'
+                    : ''
+          return (
+            '<div class="dialog-backdrop" data-dialog-backdrop><div class="dialog" role="dialog" aria-modal="true" aria-label="' + title + '">' +
+            '<h2 class="dialog-title">' + title + '</h2>' +
+            (desc ? '<p class="dialog-desc">' + escapeHtml(desc) + '</p>' : '') +
+            '<form class="dialog-form" data-dialog-form>' +
+            (identity ? '<div class="dialog-identity">' + identity + '</div>' : '') +
+            '<p class="dialog-error" role="alert" data-dialog-error hidden></p>' +
+            (d.kind === 'icon' || d.kind === 'new' ? '<div data-picker' + (d.picking ? '' : ' hidden') + '>' + (d.picking ? pickerHtml(d) : '') + '</div>' : '') +
+            (d.kind === 'add'
+              ? '<label class="dialog-search">' + lucide('Search', 14) + '<input type="text" data-member-query aria-label="搜索会话" placeholder="搜索会话" autocomplete="off" spellcheck="false"></label>' +
+                '<div class="member-list" role="group" aria-label="添加会话" data-members>' + memberRowsHtml(d) + '</div>'
+              : '') +
+            '<div class="dialog-foot"><button class="dialog-btn" type="button" data-dialog-cancel>取消</button>' +
+            '<button class="dialog-btn ' + (d.kind === 'delete' ? 'destructive' : 'primary') + '" type="submit" data-dialog-submit></button></div>' +
+            '</form></div></div>'
+          )
+        }
+
+        function renderDialog() {
+          if (!els.dialogHost) return
+          const d = state.dialog
+          els.dialogHost.innerHTML = d ? dialogHtml(d) : ''
+          if (!d) return
+          syncDialog()
+          const first = dialogEl(
+            d.kind === 'delete' ? '[data-dialog-cancel]' : d.kind === 'add' ? '[data-member-query]' : d.kind === 'icon' ? '[data-pick-tab][aria-selected="true"]' : '[data-dialog-name]',
+          )
+          first?.focus()
+          if (d.kind === 'rename') first?.select()
+          if (d.tab === 'emoji' && d.picking) void loadEmoji()
+        }
+
+        /** Updates what depends on the fields without touching the fields themselves. */
+        function syncDialog() {
+          const d = state.dialog
+          if (!d) return
+          const taken = dialogNameTaken(d)
+          const error = taken ? '此名称已被使用。' : d.error
+          const errorEl = dialogEl('[data-dialog-error]')
+          if (errorEl) {
+            errorEl.textContent = error
+            errorEl.hidden = !error
+          }
+          const submit = dialogEl('[data-dialog-submit]')
+          if (submit) {
+            submit.textContent = dialogSubmitLabel(d)
+            submit.disabled =
+              d.saving || taken || (dialogNaming(d) && !folderNameKey(d.name)) || (d.kind === 'add' && d.keys.size === 0)
+          }
+          const tile = dialogEl('[data-tile]')
+          if (tile) tile.innerHTML = folderTile(d, tile.getAttribute('data-tile'))
+        }
+
+        function renderPicker() {
+          const d = state.dialog
+          const box = dialogEl('[data-picker]')
+          if (!d || !box) return
+          box.hidden = !d.picking
+          box.innerHTML = d.picking ? pickerHtml(d) : ''
+          dialogEl('[data-pick-toggle]')?.setAttribute('aria-expanded', String(d.picking))
+          if (d.picking && d.tab === 'emoji') void loadEmoji()
+        }
+
+        /** After a new icon or color: marks the choice in place, so the grid keeps its scroll position. */
+        function syncPicker() {
+          const d = state.dialog
+          if (!d) return
+          const swatches = dialogEl('[data-swatches]')
+          if (swatches) swatches.innerHTML = swatchesHtml(d)
+          const grid = dialogEl('[data-icon-grid]')
+          if (grid) grid.innerHTML = iconCellsHtml(d)
+          const chosen = d.icon?.type === 'emoji' ? d.icon.emoji : ''
+          for (const cell of els.dialogHost.querySelectorAll('[data-emoji]')) {
+            cell.setAttribute('aria-pressed', String(cell.getAttribute('data-emoji') === chosen))
+          }
+          const letters = dialogEl('[data-letters]')
+          if (letters) letters.setAttribute('style', markStyle(d.color))
+          syncDialog()
+        }
+
+        function loadEmoji() {
+          if (window.FOLDER_EMOJI) return Promise.resolve()
+          return new Promise((resolve) => {
+            const script = document.createElement('script')
+            script.src = './folder-emoji.js'
+            script.onload = script.onerror = () => {
+              const box = dialogEl('[data-emoji-scroll]')
+              if (box && state.dialog) box.innerHTML = emojiCellsHtml(state.dialog)
+              resolve()
+            }
+            document.head.appendChild(script)
+          })
+        }
+
+        function selectPickTab(tab) {
+          const d = state.dialog
+          if (!d || d.tab === tab) return
+          d.tab = tab
+          d.imageError = false
+          if (tab === 'letters' && d.icon?.type !== 'letters') {
+            const text = suggestLetters(d.name)
+            if (text) {
+              d.beforeLetters = d.icon
+              d.icon = { type: 'letters', text }
+            }
+          } else if (tab !== 'letters' && d.beforeLetters !== null) {
+            // The suggested letters were only a proposal.
+            d.icon = d.beforeLetters
+            d.beforeLetters = null
+          }
+          renderPicker()
+          syncDialog()
+          dialogEl('[data-pick-tab][aria-selected="true"]')?.focus()
+        }
+
+        function typeLetters(input) {
+          const d = state.dialog
+          if (!d) return
+          const text = graphemes(input.value.replace(/\s+/g, '').toLocaleUpperCase()).slice(0, 2).join('')
+          if (input.value !== text) input.value = text
+          if (!text) return
+          d.beforeLetters = null
+          d.icon = { type: 'letters', text }
+          syncDialog()
+        }
+
+        /** Keeps only a 64px thumbnail, as Orca does. */
+        async function useImage(file) {
+          const d = state.dialog
+          if (!d || !file) return
+          d.imageError = true
+          if (['image/png', 'image/jpeg', 'image/webp'].includes(file.type) && file.size <= 10 * 1024 * 1024) {
+            try {
+              const bitmap = await createImageBitmap(file)
+              const scale = Math.min(64 / bitmap.width, 64 / bitmap.height, 1)
+              const canvas = document.createElement('canvas')
+              canvas.width = Math.max(1, Math.round(bitmap.width * scale))
+              canvas.height = Math.max(1, Math.round(bitmap.height * scale))
+              canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+              bitmap.close()
+              d.icon = { type: 'image', src: canvas.toDataURL('image/png') }
+              d.imageError = false
+            } catch {}
+          }
+          if (state.dialog !== d) return
+          renderPicker()
+          syncDialog()
+        }
+
+        async function submitFolderDialog() {
+          const d = state.dialog
+          if (!d || d.saving || dialogEl('[data-dialog-submit]')?.disabled) return
+          const id = d.folder?.id
+          const look = { icon: d.icon, color: d.color }
+          const action = {
+            new: { action: 'create', name: d.name, keys: [...d.keys], ...look },
+            rename: { action: 'rename', id, name: d.name },
+            icon: { action: 'appearance', id, ...look },
+            add: { action: 'move', keys: [...d.keys], folderId: id, unfold: true },
+            delete: { action: 'delete', id },
+          }[d.kind]
+          d.saving = true
+          d.error = ''
+          syncDialog()
+          const res = await applyFolders(action)
+          d.saving = false
+          renderAll()
+          if (!res.ok) {
+            d.error = res.error
+            syncDialog()
+            return
+          }
+          state.dialog = null
+          renderDialog()
+          if (d.kind === 'new' || d.kind === 'add') revealFolder(res.id)
+        }
+
+        function revealFolder(id) {
+          const row = els.list.querySelector('[data-folder-row="' + String(id || '').replace(/[^\w-]/g, '') + '"]')
+          row?.scrollIntoView({ block: 'nearest' })
+        }
+
+        // --- Dragging sessions into folders and folders into order ---
+
+        let drag = null
+        let suppressClick = false
+
+        function dropTargetAt(x, y) {
+          const el = document.elementFromPoint(x, y)
+          if (!el || !drag) return null
+          const section = el.closest('[data-folder]')
+          const folderId = section?.getAttribute('data-folder')
+          if (drag.favoriteId) {
+            if (el.closest('[data-no-folder]')) return { element: el.closest('[data-no-folder]'), drop: 'inside', folderId: null }
+            return section && folderId !== drag.fromFolder ? { element: section, drop: 'inside', folderId } : null
+          }
+          const source = folderById(drag.folderId)
+          const target = folderById(folderId)
+          if (!source || !target || source === target || source.pinned !== target.pinned) return null
+          const row = section.querySelector('[data-folder-row]').getBoundingClientRect()
+          const part = (y - row.top) / row.height
+          const after =
+            part < 0.25 ? false : part > 0.75 && part <= 1 ? true : state.folders.indexOf(source) < state.folders.indexOf(target)
+          return { element: section, drop: after ? 'after' : 'before', folderId, after }
+        }
+
+        function markDrop(target) {
+          if (drag.target?.element === target?.element && drag.target?.drop === target?.drop) return
+          drag.target?.element.removeAttribute('data-drop')
+          drag.target = target
+          target?.element.setAttribute('data-drop', target.drop)
+        }
+
+        function beginDrag() {
+          drag.active = true
+          state.menu = null
+          renderMenu()
+          window.getSelection()?.removeAllRanges()
+          document.body.classList.add('dragging')
+          drag.source.classList.add('drag-source')
+          drag.ghost = document.createElement('div')
+          drag.ghost.className = 'drag-ghost'
+          const folder = drag.folderId ? folderById(drag.folderId) : null
+          drag.ghost.innerHTML =
+            (folder ? folderTile(folder) : '') + '<span>' + escapeHtml(folder ? folder.name : drag.title) + '</span>'
+          document.body.appendChild(drag.ghost)
+          if (drag.fromFolder) {
+            const tray = document.createElement('div')
+            tray.className = 'no-folder-tray'
+            tray.setAttribute('data-no-folder', '')
+            tray.innerHTML = lucide('FolderMinus', 14) + '<span>' + NO_FOLDER + '</span>'
+            els.list.appendChild(tray)
+          }
+          drag.scroller = setInterval(() => {
+            const box = els.list.getBoundingClientRect()
+            const speed = drag.y < box.top + 36 ? -12 : drag.y > box.bottom - (drag.fromFolder ? 76 : 36) && drag.y < box.bottom - (drag.fromFolder ? 40 : 0) ? 12 : 0
+            if (speed) {
+              els.list.scrollTop += speed
+              markDrop(dropTargetAt(drag.x, drag.y))
+            }
+          }, 30)
+        }
+
+        function endDrag() {
+          const ended = drag
+          drag = null
+          if (!ended) return
+          clearInterval(ended.scroller)
+          ended.ghost?.remove()
+          document.body.classList.remove('dragging')
+          if (ended.active) renderAll()
+        }
+
+        els.list.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0 || e.pointerType === 'touch' || state.selectedView !== 'favorites') return
+          if (e.target.closest('button:not(.card-title-btn):not(.folder-name), input, select, textarea, form, .drawer')) return
+          const row = e.target.closest('[data-folder-row]')
+          const card = row ? null : e.target.closest('[data-favorite]')
+          if (!row && !card) return
+          const favoriteId = card?.getAttribute('data-favorite') || null
+          if (favoriteId && !state.folders.length) return
+          drag = {
+            pointerId: e.pointerId,
+            startX: e.clientX,
+            startY: e.clientY,
+            x: e.clientX,
+            y: e.clientY,
+            source: row || card,
+            folderId: row?.getAttribute('data-folder-row') || null,
+            favoriteId,
+            fromFolder: favoriteId ? folderOf(favoriteId)?.id || null : null,
+            title: favoriteId ? state.favorites.find((f) => f.id === favoriteId)?.title || '' : '',
+            active: false,
+            target: null,
+          }
+        })
+
+        window.addEventListener?.('pointermove', (e) => {
+          if (!drag || e.pointerId !== drag.pointerId) return
+          drag.x = e.clientX
+          drag.y = e.clientY
+          if (!drag.active) {
+            if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 5) return
+            beginDrag()
+            try {
+              els.list.setPointerCapture(e.pointerId)
+            } catch {}
+          }
+          drag.ghost.style.left = Math.max(4, Math.min(window.innerWidth - drag.ghost.offsetWidth - 4, e.clientX + 10)) + 'px'
+          drag.ghost.style.top = Math.max(4, Math.min(window.innerHeight - drag.ghost.offsetHeight - 4, e.clientY + 8)) + 'px'
+          markDrop(dropTargetAt(e.clientX, e.clientY))
+        })
+
+        window.addEventListener?.('pointerup', (e) => {
+          if (!drag || e.pointerId !== drag.pointerId) return
+          const { active, target, favoriteId, folderId } = drag
+          endDrag()
+          if (!active) return
+          // The click that follows a drag must not open the session or fold the folder.
+          suppressClick = true
+          setTimeout(() => (suppressClick = false), 0)
+          if (!target) return
+          if (favoriteId) {
+            void changeFolders({ action: 'move', keys: [favoriteId], folderId: target.folderId })
+          } else {
+            void changeFolders({ action: 'reorder', id: folderId, targetId: target.folderId, after: target.after })
+          }
+        })
+
+        window.addEventListener?.('pointercancel', endDrag)
+
+        els.list.addEventListener(
+          'click',
+          (e) => {
+            if (!suppressClick) return
+            suppressClick = false
+            e.stopImmediatePropagation()
+            e.preventDefault()
+          },
+          true,
+        )
+
+        // The same menus open with a right click, as in Orca.
+        els.list.addEventListener('contextmenu', (e) => {
+          const row = e.target.closest('[data-folder-row]')
+          const card = row ? null : e.target.closest('[data-card]')
+          if ((!row && !card) || e.target.closest('input, textarea, .drawer')) return
+          e.preventDefault()
+          state.menu = row
+            ? { folderId: row.getAttribute('data-folder-row'), x: e.clientX, y: e.clientY, pointer: true }
+            : { cardKey: card.getAttribute('data-card'), x: e.clientX, y: e.clientY, pointer: true }
+          renderMenu()
+        })
+
+        els.newFolderBtn?.addEventListener('click', () => openFolderDialog({ kind: 'new' }))
+
+        els.dialogHost?.addEventListener('click', (e) => {
+          const d = state.dialog
+          if (!d || d.saving) return
+          if (e.target.closest('[data-dialog-cancel]')) return closeFolderDialog()
+          const tab = e.target.closest('[data-pick-tab]')
+          if (tab) return selectPickTab(tab.getAttribute('data-pick-tab'))
+          if (e.target.closest('[data-pick-toggle]')) {
+            d.picking = !d.picking
+            renderPicker()
+            return
+          }
+          const color = e.target.closest('[data-color]')
+          if (color) {
+            d.color = color.getAttribute('data-color') || null
+            return syncPicker()
+          }
+          const icon = e.target.closest('[data-icon]')
+          if (icon) {
+            d.icon = icon.getAttribute('data-icon')
+            return syncPicker()
+          }
+          const emoji = e.target.closest('[data-emoji]')
+          if (emoji) {
+            d.icon = { type: 'emoji', emoji: emoji.getAttribute('data-emoji') }
+            return syncPicker()
+          }
+          if (e.target.closest('[data-image-pick]')) {
+            dialogEl('[data-image-file]')?.click()
+            return
+          }
+          const member = e.target.closest('[data-member]')
+          if (member) {
+            const id = member.getAttribute('data-member')
+            if (d.keys.has(id)) d.keys.delete(id)
+            else d.keys.add(id)
+            member.setAttribute('aria-checked', String(d.keys.has(id)))
+            syncDialog()
+          }
+        })
+
+        els.dialogHost?.addEventListener('pointerdown', (e) => {
+          if (e.target.matches('[data-dialog-backdrop]')) closeFolderDialog()
+        })
+
+        els.dialogHost?.addEventListener('input', (e) => {
+          const d = state.dialog
+          if (!d) return
+          if (e.target.matches('[data-dialog-name]')) {
+            d.name = e.target.value
+            d.error = ''
+            syncDialog()
+          } else if (e.target.matches('[data-member-query]')) {
+            d.query = e.target.value
+            dialogEl('[data-members]').innerHTML = memberRowsHtml(d)
+          } else if (e.target.matches('[data-emoji-query]')) {
+            d.emojiQuery = e.target.value
+            d.emojiShown = EMOJI_PAGE
+            const box = dialogEl('[data-emoji-scroll]')
+            box.innerHTML = emojiCellsHtml(d)
+            box.scrollTop = 0
+          } else if (e.target.matches('[data-letters]')) {
+            if (!e.isComposing) typeLetters(e.target)
+          } else if (e.target.matches('[data-color-custom]')) {
+            d.color = e.target.value.toLowerCase()
+            // Rebuilding the row would close the open color window.
+            const grid = dialogEl('[data-icon-grid]')
+            if (grid) grid.innerHTML = iconCellsHtml(d)
+            dialogEl('[data-letters]')?.setAttribute('style', markStyle(d.color))
+            syncDialog()
+          }
+        })
+
+        els.dialogHost?.addEventListener('compositionend', (e) => {
+          if (e.target.matches('[data-letters]')) typeLetters(e.target)
+        })
+
+        els.dialogHost?.addEventListener('change', (e) => {
+          if (e.target.matches('[data-image-file]')) {
+            void useImage(e.target.files?.[0])
+          } else if (e.target.matches('[data-color-custom]')) {
+            syncPicker()
+          }
+        })
+
+        els.dialogHost?.addEventListener('submit', (e) => {
+          e.preventDefault()
+          void submitFolderDialog()
+        })
+
+        // Scrolling does not bubble, so listen on the way down.
+        els.dialogHost?.addEventListener(
+          'scroll',
+          (e) => {
+            const d = state.dialog
+            const box = e.target
+            if (!d || !box.matches?.('[data-emoji-scroll]') || box.scrollTop + box.clientHeight < box.scrollHeight - 300) return
+            if (d.emojiShown >= matchingEmoji(d).length) return
+            d.emojiShown += EMOJI_PAGE
+            const top = box.scrollTop
+            box.innerHTML = emojiCellsHtml(d)
+            box.scrollTop = top
+          },
+          true,
+        )
+
+        for (const type of ['dragover', 'dragleave', 'drop']) {
+          els.dialogHost?.addEventListener(type, (e) => {
+            e.preventDefault()
+            const area = e.target.closest('[data-image-pick]')
+            area?.classList.toggle('over', type === 'dragover')
+            if (type === 'drop' && area) void useImage(e.dataTransfer?.files?.[0])
+          })
+        }
+
+        els.dialogHost?.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') {
+            e.stopPropagation()
+            closeFolderDialog()
+          } else if (e.key === 'Enter' && e.target.matches('[data-emoji-query], [data-member-query]')) {
+            e.preventDefault()
+          } else if (e.key === 'Tab') {
+            const stops = [...els.dialogHost.querySelectorAll('button:not(:disabled), input:not([hidden])')].filter((el) => el.offsetParent)
+            const edge = e.shiftKey ? stops[0] : stops[stops.length - 1]
+            if (document.activeElement === edge) {
+              e.preventDefault()
+              ;(e.shiftKey ? stops[stops.length - 1] : stops[0])?.focus()
+            }
+          }
+        })
+
         // --- DOM Events ---
 
         els.serverBar.addEventListener('click', (e) => {
@@ -3237,7 +5133,10 @@
         })
 
         els.searchInput.addEventListener('input', () => {
-          if (els.searchInput.value.trim() !== state.query.trim()) state.searchGroupExpansion.clear()
+          if (els.searchInput.value.trim() !== state.query.trim()) {
+            state.searchGroupExpansion.clear()
+            state.searchFolderExpansion.clear()
+          }
           state.query = els.searchInput.value
           updateSearchPlaceholder()
           renderList()
@@ -3253,6 +5152,7 @@
 
         els.searchClear.addEventListener('click', () => {
           state.searchGroupExpansion.clear()
+          state.searchFolderExpansion.clear()
           state.query = ''
           els.searchInput.value = ''
           state.remoteSearchResults = null
@@ -3364,6 +5264,26 @@
             return
           }
 
+          const folderMenuBtn = e.target.closest('[data-folder-menu]')
+          if (folderMenuBtn) {
+            const rect = folderMenuBtn.getBoundingClientRect()
+            state.menu = { folderId: folderMenuBtn.getAttribute('data-folder-menu'), x: rect.left, y: rect.bottom }
+            renderMenu()
+            return
+          }
+
+          const folderAddBtn = e.target.closest('[data-folder-add]')
+          if (folderAddBtn) {
+            openFolderDialog({ kind: 'add', folder: folderById(folderAddBtn.getAttribute('data-folder-add')) })
+            return
+          }
+
+          const folderRow = e.target.closest('[data-folder-row]')
+          if (folderRow) {
+            toggleFolder(folderRow.getAttribute('data-folder-row'))
+            return
+          }
+
           const menuBtn = e.target.closest('[data-menu-open]')
           if (menuBtn) {
             const cardKey = menuBtn.getAttribute('data-menu-open')
@@ -3432,13 +5352,31 @@
           const btn = e.target.closest('[data-menu-act]')
           if (!btn || !state.menu) return
           const act = btn.getAttribute('data-menu-act')
-          const cardKey = state.menu.cardKey
+          if (act === 'move' || act === 'move-back') {
+            state.menu = { ...state.menu, page: act === 'move' ? 'folders' : '' }
+            renderMenu()
+            return
+          }
+          const { cardKey, folderId } = state.menu
           const entry = cardIndex.get(cardKey)
           state.menu = null
           renderMenu()
+          const folder = folderById(folderId)
+          if (folder) {
+            await runFolderMenu(act, folder)
+            return
+          }
           if (!entry) return
 
-          if (act === 'handoff') {
+          if (act === 'move-new') {
+            openFolderDialog({ kind: 'new', keys: [entry.favoriteId] })
+          } else if (act === 'move-none' || act === 'move-to') {
+            await changeFolders({
+              action: 'move',
+              keys: [entry.favoriteId],
+              folderId: act === 'move-to' ? btn.getAttribute('data-folder-id') : null,
+            })
+          } else if (act === 'handoff') {
             openHandoffDrawer(cardKey)
           } else if (act === 'expand') {
             await toggleExpandCard(cardKey)
