@@ -348,7 +348,8 @@
         background: color-mix(in oklab, var(--input) 50%, transparent);
       }
 
-      .search-wrap:focus-within {
+      .search-wrap:focus-within,
+      .search-wrap:has(.waking) {
         border-color: var(--orca-sidebar-ring, var(--orca-ring, #a1a1a1));
         box-shadow: 0 0 0 2px color-mix(in oklab, var(--orca-sidebar-ring, var(--orca-ring, #a1a1a1)) 30%, transparent);
       }
@@ -1278,29 +1279,16 @@
       }
 
       .folder-tile.mid {
-        width: 40px;
-        height: 40px;
+        width: 32px;
+        height: 32px;
         margin-inline-end: 0;
-        border-radius: 10px;
-        font-size: 24px;
+        border-radius: 8px;
+        font-size: 18px;
       }
 
       .folder-tile.mid > svg {
-        width: 20px;
-        height: 20px;
-      }
-
-      .folder-tile.big {
-        width: 64px;
-        height: 64px;
-        margin-inline-end: 0;
-        border-radius: 16px;
-        font-size: 36px;
-      }
-
-      .folder-tile.big > svg {
-        width: 28px;
-        height: 28px;
+        width: 17px;
+        height: 17px;
       }
 
       .folder-glyph {
@@ -1564,7 +1552,7 @@
         max-height: 100%;
         overflow-y: auto;
         overscroll-behavior: contain;
-        padding: 16px;
+        padding: 12px;
         border: 1px solid var(--border);
         border-radius: 10px;
         background: var(--popover);
@@ -1574,24 +1562,24 @@
 
       .dialog-title {
         margin: 0;
-        font-size: 14px;
+        font-size: 13px;
         font-weight: 600;
-        line-height: 20px;
+        line-height: 18px;
       }
 
       .dialog-desc {
         margin: 2px 0 0;
         color: var(--fg-muted);
-        font-size: 12.5px;
-        line-height: 18px;
+        font-size: 12px;
+        line-height: 17px;
         overflow-wrap: anywhere;
       }
 
       .dialog-form {
         display: grid;
         grid-template-columns: minmax(0, 1fr);
-        gap: 12px;
-        margin-top: 12px;
+        gap: 10px;
+        margin-top: 8px;
       }
 
       .dialog-identity {
@@ -1606,7 +1594,7 @@
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
-        font-size: 14px;
+        font-size: 13px;
         font-weight: 500;
       }
 
@@ -1618,7 +1606,7 @@
       .dialog-target small {
         display: block;
         color: var(--fg-muted);
-        font-size: 12px;
+        font-size: 11px;
       }
 
       .dialog-target strong {
@@ -1626,7 +1614,7 @@
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
-        font-size: 15px;
+        font-size: 13px;
         font-weight: 600;
       }
 
@@ -1635,7 +1623,7 @@
         flex-shrink: 0;
         padding: 0;
         border: 0;
-        border-radius: 16px;
+        border-radius: 8px;
         background: transparent;
         color: inherit;
         cursor: pointer;
@@ -1643,60 +1631,41 @@
 
       .tile-btn[aria-expanded="true"],
       .tile-btn:focus-visible {
-        outline: 3px solid color-mix(in srgb, var(--primary) 50%, transparent);
+        outline: 2px solid color-mix(in srgb, var(--primary) 50%, transparent);
         outline-offset: 1px;
       }
 
       .tile-badge {
         position: absolute;
-        right: -4px;
-        bottom: -4px;
+        right: -5px;
+        bottom: -5px;
         display: flex;
         align-items: center;
         justify-content: center;
-        width: 22px;
-        height: 22px;
+        width: 16px;
+        height: 16px;
         border: 1px solid var(--border);
         border-radius: 999px;
         background: var(--popover);
         color: var(--fg-muted);
       }
 
-      .bare-name {
-        flex: 1;
-        min-width: 0;
-        margin-inline-start: 6px;
-        padding: 0;
-        border: 0;
-        background: transparent;
-        color: var(--fg);
-        font: inherit;
-        font-size: 19px;
-        font-weight: 600;
-        line-height: 28px;
-        outline: none;
-      }
-
-      .bare-name::placeholder {
-        color: var(--fg-muted);
-        opacity: 1;
-      }
-
       .dialog-input {
         width: 100%;
         min-width: 0;
-        height: 40px;
-        padding: 0 12px;
+        height: 32px;
+        padding: 0 10px;
         border: 1px solid var(--border);
         border-radius: 8px;
         background: transparent;
         color: var(--fg);
         font: inherit;
-        font-size: 14px;
+        font-size: 13px;
         outline: none;
       }
 
-      .dialog-input:focus {
+      .dialog-input:focus,
+      .dialog-input.waking {
         border-color: var(--primary);
       }
 
@@ -1714,18 +1683,17 @@
         display: flex;
         justify-content: flex-end;
         gap: 8px;
-        margin-top: 4px;
       }
 
       .dialog-btn {
-        height: 32px;
-        padding: 0 14px;
+        height: 28px;
+        padding: 0 12px;
         border: 0;
-        border-radius: 8px;
+        border-radius: 7px;
         background: transparent;
         color: var(--fg);
         font: inherit;
-        font-size: 13px;
+        font-size: 12.5px;
         font-weight: 500;
         cursor: pointer;
       }
@@ -1776,7 +1744,7 @@
       }
 
       .pick-tab {
-        height: 24px;
+        height: 22px;
         padding: 0;
         border: 0;
         border-radius: 8px;
@@ -1798,10 +1766,10 @@
       .pick-body {
         display: flex;
         flex-direction: column;
-        gap: 8px;
-        height: 248px;
+        gap: 6px;
+        height: 184px;
         min-height: 0;
-        margin-top: 8px;
+        margin-top: 6px;
       }
 
       .swatches,
@@ -1817,10 +1785,10 @@
         align-items: center;
         justify-content: center;
         width: 100%;
-        height: 32px;
+        height: 28px;
         padding: 0;
         border: 0;
-        border-radius: 8px;
+        border-radius: 7px;
         background: transparent;
         color: var(--fg-muted);
         font: inherit;
@@ -1835,8 +1803,8 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        width: 20px;
-        height: 20px;
+        width: 16px;
+        height: 16px;
         border-radius: 999px;
       }
 
@@ -1866,17 +1834,17 @@
       }
 
       .pick-grid {
-        row-gap: 4px;
+        row-gap: 2px;
       }
 
       .pick-cell > svg {
-        width: 18px;
-        height: 18px;
+        width: 16px;
+        height: 16px;
         stroke-width: 1.75;
       }
 
       .pick-cell.emoji {
-        font-size: 20px;
+        font-size: 18px;
         line-height: 1;
         content-visibility: auto;
       }
@@ -1907,14 +1875,15 @@
         align-items: center;
         gap: 8px;
         flex-shrink: 0;
-        height: 32px;
+        height: 28px;
         padding: 0 10px;
         border: 1px solid var(--border);
         border-radius: 8px;
         color: var(--fg-muted);
       }
 
-      .dialog-search:focus-within {
+      .dialog-search:focus-within,
+      .dialog-search:has(.waking) {
         border-color: var(--primary);
       }
 
@@ -1940,21 +1909,21 @@
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: 12px;
+        gap: 8px;
         color: var(--fg-muted);
         font-size: 12px;
       }
 
       .letters-input {
-        width: 96px;
-        height: 96px;
+        width: 64px;
+        height: 64px;
         padding: 0;
         border: 0;
-        border-radius: 22px;
+        border-radius: 16px;
         background: var(--mark-bg-light);
         color: var(--mark-fg-light);
         font: inherit;
-        font-size: 36px;
+        font-size: 26px;
         font-weight: 600;
         text-align: center;
         outline: none;
@@ -1975,8 +1944,8 @@
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: 12px;
-        padding: 0 20px;
+        gap: 8px;
+        padding: 0 12px;
         border: 1px dashed color-mix(in srgb, var(--fg) 20%, transparent);
         border-radius: 10px;
         background: color-mix(in srgb, var(--fg) 2%, transparent);
@@ -1997,7 +1966,7 @@
 
       .image-drop strong {
         display: block;
-        font-size: 13.5px;
+        font-size: 13px;
         font-weight: 500;
       }
 
@@ -2022,15 +1991,15 @@
       }
 
       .image-drop-mark.has-image {
-        width: 80px;
-        height: 80px;
+        width: 56px;
+        height: 56px;
         border-radius: 0;
         background: transparent;
       }
 
       /* Session picker */
       .member-list {
-        max-height: min(320px, 44vh);
+        max-height: min(264px, 44vh);
         padding: 4px;
         overflow-y: auto;
         overscroll-behavior: contain;
@@ -2043,8 +2012,8 @@
         align-items: center;
         gap: 8px;
         width: 100%;
-        min-height: 44px;
-        padding: 4px 8px;
+        min-height: 38px;
+        padding: 3px 8px;
         border: 0;
         border-radius: 6px;
         background: transparent;
@@ -2070,14 +2039,14 @@
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
-        font-size: 13px;
-        line-height: 20px;
+        font-size: 12.5px;
+        line-height: 17px;
       }
 
       .member-text > span + span {
         color: var(--fg-muted);
-        font-size: 12px;
-        line-height: 16px;
+        font-size: 11.5px;
+        line-height: 15px;
       }
 
       .member-parent {
@@ -2115,7 +2084,7 @@
       }
 
       .member-none {
-        padding: 28px 12px;
+        padding: 20px 12px;
         color: var(--fg-muted);
         font-size: 12.5px;
         text-align: center;
@@ -4629,18 +4598,14 @@
           const desc =
             d.kind === 'delete'
               ? '要删除“' + d.name + '”吗？会话会移回顶层，所有收藏都会保留。'
-              : d.kind !== 'new'
-                ? ''
-                : d.keys.size
-                  ? '将所选会话移至新文件夹（' + d.keys.size + '）。'
-                  : '将相关的会话归在一起，显示在已收藏中。'
-          const nameField = (cls) =>
-            '<input class="' + cls + '" type="text" data-dialog-name maxlength="55" aria-label="文件夹名称" placeholder="文件夹名称" autocomplete="off" spellcheck="false" value="' + escapeHtml(d.name) + '">'
+              : ''
+          const nameField =
+            '<input class="dialog-input" type="text" data-dialog-name maxlength="55" aria-label="文件夹名称" placeholder="文件夹名称" autocomplete="off" spellcheck="false" value="' + escapeHtml(d.name) + '">'
           const identity =
             d.kind === 'new'
-              ? '<button class="tile-btn" type="button" data-pick-toggle aria-label="更改图标" title="更改图标" aria-expanded="' + String(d.picking) + '"><span data-tile="big">' + folderTile(d, 'big') + '</span><span class="tile-badge">' + lucide('Pencil', 12) + '</span></button>' + nameField('bare-name')
+              ? '<button class="tile-btn" type="button" data-pick-toggle aria-label="更改图标" title="更改图标" aria-expanded="' + String(d.picking) + '"><span data-tile="mid">' + folderTile(d, 'mid') + '</span><span class="tile-badge">' + lucide('Pencil', 9) + '</span></button>' + nameField
               : d.kind === 'rename'
-                ? nameField('dialog-input')
+                ? nameField
                 : d.kind === 'icon'
                   ? '<span data-tile="mid">' + folderTile(d, 'mid') + '</span><span class="dialog-identity-text">' + escapeHtml(d.name) + '</span>'
                   : d.kind === 'add'
@@ -4981,6 +4946,58 @@
         })
 
         els.newFolderBtn?.addEventListener('click', () => openFolderDialog({ kind: 'new' }))
+
+        // --- Input method ---
+
+        // After the keyboard focus comes over from Orca's own interface, Electron leaves the input method off
+        // in the first text field here, so pinyin arrives as plain letters (stablyai/orca#72106).
+        // Leaving that field and coming back switches it on. Once is not enough if the field had the focus
+        // before the panel did; twice worked in every order tried on Orca 1.4.323.
+        const IME_ROUNDS = 2
+        const IME_STEP_MS = 40
+        let imeStale = true
+        let pointerDown = false
+
+        function wakeInputMethod() {
+          const field = document.activeElement
+          if (!imeStale || pointerDown || !document.hasFocus()) return
+          if (!field?.matches?.('textarea, input[type="text"], input[type="search"]')) return
+          imeStale = false
+          const { selectionStart, selectionEnd } = field
+          field.classList.add('waking')
+          const leave = (round) => {
+            if (document.activeElement !== field) return field.classList.remove('waking')
+            field.blur()
+            setTimeout(() => {
+              const free = field.isConnected && document.activeElement === document.body
+              if (free) {
+                field.focus({ preventScroll: true })
+                field.setSelectionRange(selectionStart, selectionEnd)
+              }
+              if (free && round < IME_ROUNDS) setTimeout(() => leave(round + 1), IME_STEP_MS)
+              else field.classList.remove('waking')
+            }, IME_STEP_MS)
+          }
+          leave(1)
+        }
+
+        window.addEventListener?.('focus', () => {
+          imeStale = true
+          setTimeout(wakeInputMethod, 0)
+        })
+        document.addEventListener('focusin', () => setTimeout(wakeInputMethod, 0))
+        // A click places the caret first; the field is left only after that.
+        document.addEventListener('pointerdown', () => (pointerDown = true), true)
+        for (const type of ['pointerup', 'pointercancel']) {
+          document.addEventListener(
+            type,
+            () => {
+              pointerDown = false
+              setTimeout(wakeInputMethod, 0)
+            },
+            true,
+          )
+        }
 
         els.dialogHost?.addEventListener('click', (e) => {
           const d = state.dialog
