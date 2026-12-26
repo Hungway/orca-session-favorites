@@ -45,6 +45,10 @@ export function writeSystemClipboard(text: string): Promise<boolean> {
 
 const run = promisify(execFile)
 const INSPECTOR_ORIGIN = 'http://127.0.0.1:9229'
+/** How long a clicked session may take to open; sessions on another server need a few seconds. */
+const OPEN_CONFIRM_MS = 6000
+/** A whole jump: switching host, waiting for the card and confirming that the session opened. */
+const JUMP_TIMEOUT_MS = 16_000
 
 export function extractHostLabelFromAria(ariaLabel: string | null | undefined): string {
   const raw = typeof ariaLabel === 'string' ? ariaLabel.trim() : ''
@@ -102,7 +106,8 @@ export function matchesHistoryHostLabel(
  * 2. Switch the host dropdown to the target server when needed
  * 3. Switch scope to "全部" ("All")
  * 4. Fill the exact title into the search input using React-compatible native setter + input event
- * 5. When requested, invoke the native Resume action on the card matching the session identity
+ * 5. When requested, invoke the native Resume action on the card matching the session identity and
+ *    wait until its tab is open or Orca shows an error
  *
  * If any step cannot locate its expected control or confirm state change, it restores the
  * previous right-sidebar tab and returns `{ ok: false, reason }` without throwing.
@@ -392,17 +397,42 @@ export function buildHistoryJumpRendererScript(target: HistoryJumpRequest): stri
           if (!session || hostKeyOf(session.hostId) !== TARGET.hostKey ||
             (!ids.has(session.structuredId) && !ids.has(session.sessionId))) continue;
           const row = meta.closest('.ai-vault-session-row');
-          const action = row?.querySelector(
-            'button[data-testid="ai-vault-session-resume"]:enabled',
-          ) ?? row?.querySelector('button[data-testid="ai-vault-session-jump-original-pane"]:enabled');
-          if (action && isVisible(action)) return action;
+          const resume = row?.querySelector('button[data-testid="ai-vault-session-resume"]:enabled');
+          const button = resume ??
+            row?.querySelector('button[data-testid="ai-vault-session-jump-original-pane"]:enabled');
+          if (button && isVisible(button)) return { button, resumes: Boolean(resume), chatId: session.structuredId };
         }
         return null;
       };
       const action = await waitFor(findNativeAction, 3500);
       if (!action) return { ok: true, hostSwitched, scopeSwitched };
-      action.click();
-      return { ok: true, hostSwitched, scopeSwitched, opened: true };
+
+      // Orca opens the session after the click and may refuse with an error toast (for example when the
+      // session's project was removed), so report "opened" only once its tab is really there.
+      const activeTabs = () => [...document.querySelectorAll('[data-tab-id][data-active="true"]')]
+        .filter(isVisible).map((el) => el.getAttribute('data-tab-id') || '');
+      const errorToasts = () => [...document.querySelectorAll('[data-sonner-toast][data-type="error"]')];
+      const tabsBefore = activeTabs().join(' ');
+      const toastsBefore = new Set(errorToasts());
+      // A chat tab carries the chat id. Group chats and command-line sessions open under another id.
+      const chatId = action.chatId && !action.chatId.startsWith('bot-group-') ? action.chatId : '';
+      action.button.click();
+      const outcome = await waitFor(() => {
+        const refused = errorToasts().find((el) => !toastsBefore.has(el));
+        if (refused) return { refused };
+        const tabs = activeTabs();
+        if (chatId ? tabs.some((id) => id.endsWith(chatId)) : tabs.length > 0 && tabs.join(' ') !== tabsBefore) {
+          return { opened: true };
+        }
+        return null;
+      }, chatId || action.resumes ? ${OPEN_CONFIRM_MS} : 600, 60);
+      if (outcome?.opened || (!outcome && !chatId && !action.resumes)) {
+        return { ok: true, hostSwitched, scopeSwitched, opened: true };
+      }
+      const openError = outcome?.refused
+        ? String(outcome.refused.innerText || outcome.refused.textContent || '').trim().split('\\n')[0].slice(0, 80)
+        : '';
+      return { ok: true, hostSwitched, scopeSwitched, opened: false, openError };
     }
 
     return { ok: true, hostSwitched, scopeSwitched };
@@ -554,8 +584,8 @@ function openInspectorSession(url: string): Promise<InspectorSession> {
   })
 }
 
-async function withOrcaMainOnce<T>(expressions: string[], pid?: number): Promise<T[]> {
-  const mainPid = pid ?? (await findOrcaMainPid())
+async function withOrcaMainOnce<T>(expressions: string[], timeoutMs?: number): Promise<T[]> {
+  const mainPid = await findOrcaMainPid()
   let target = await findInspectorTarget(mainPid)
   if (!target) {
     process.kill(mainPid, 'SIGUSR1')
@@ -578,7 +608,7 @@ async function withOrcaMainOnce<T>(expressions: string[], pid?: number): Promise
       )
       .catch(() => {})
     for (const expr of expressions) {
-      results.push(await session.evaluate(expr))
+      results.push(await session.evaluate(expr, timeoutMs))
     }
     await session
       .evaluate(
@@ -629,13 +659,21 @@ export function jumpToOrcaAgentHistory(target: HistoryJumpRequest): Promise<Hist
 
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const [result] = await withOrcaMainOnce<HistoryJumpResult>([expr])
+        const [result] = await withOrcaMainOnce<HistoryJumpResult>([expr], JUMP_TIMEOUT_MS)
         if (result && result.ok === true) {
           return {
             ok: true,
             hostSwitched: result.hostSwitched,
             scopeSwitched: result.scopeSwitched,
             ...(result.opened === true ? { opened: true } : {}),
+            ...(result.opened === false
+              ? {
+                  opened: false,
+                  message: result.openError
+                    ? `Orca 未能打开：${result.openError}`
+                    : '已跳转到会话历史，会话暂未打开',
+                }
+              : {}),
           }
         }
         return {

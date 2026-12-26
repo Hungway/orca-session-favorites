@@ -1047,7 +1047,7 @@ export default function activate(orca: OrcaWorkerApi) {
       hostLabel,
       envSelector,
       sessionIds,
-      openNative: group,
+      openNative: true,
     }
     let res = await jumpToOrcaAgentHistory(target)
     if (res.reason === 'bot-page' && orca.host.has('workspace.open')) {
@@ -1066,11 +1066,14 @@ export default function activate(orca: OrcaWorkerApi) {
       if (workspace) {
         const opened = await orca.host.call('workspace.open', { workspaceId: workspace.id }).catch(() => null)
         if (opened?.opened) {
-          res = await jumpToOrcaAgentHistory({ ...target, openNative: true, waitForVault: true })
+          res = await jumpToOrcaAgentHistory({ ...target, waitForVault: true })
         }
       }
     }
     health.recordJumpRuntimeResult(res)
+    if (res.opened === false) {
+      orca.log(`[jump-history] session not opened (${hostKey}): ${res.message ?? ''}`)
+    }
     if (!res.ok) {
       orca.log(`[jump-history] fallback to copy-only (${hostKey}): ${res.reason || 'unknown'}`)
     }

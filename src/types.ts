@@ -182,7 +182,10 @@ export interface HistoryJumpResult {
   message?: string
   hostSwitched?: boolean
   scopeSwitched?: boolean
+  /** true once the session's tab is open, false when Orca did not open it, absent when no card matched */
   opened?: boolean
+  /** Orca's own error text when it refused to open the session */
+  openError?: string
 }
 
 export interface TokenUsage {

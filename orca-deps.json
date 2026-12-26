@@ -372,7 +372,7 @@
         "src/renderer/src/components/right-sidebar/ai-vault/session-list/AiVaultVirtualRow.tsx"
       ],
       "usedIn": ["src/history-jump.ts"],
-      "note": "原生历史卡片行容器类名，仅群聊与跨页自动点恢复时使用，常规跳转不受影响"
+      "note": "原生历史卡片行容器类名，用来找到恢复按钮；失效时只搜索，不自动打开"
     },
     {
       "id": "jump-session-resume-testid",
@@ -389,7 +389,7 @@
         "src/renderer/src/components/right-sidebar/ai-vault/session-list/SessionRowTrailingActions.tsx"
       ],
       "usedIn": ["src/history-jump.ts"],
-      "note": "原生历史卡片恢复按钮，仅跨页打开和群聊恢复分支使用，找不到时会保留已打开的历史搜索"
+      "note": "原生历史卡片恢复按钮，点插件里的标题后自动点它；找不到时会保留已打开的历史搜索"
     },
     {
       "id": "jump-original-pane-testid",
@@ -407,6 +407,46 @@
       ],
       "usedIn": ["src/history-jump.ts"],
       "note": "会话已打开时原生卡片上的“跳回原面板”按钮，仅小分支使用"
+    },
+    {
+      "id": "jump-tab-id-attr",
+      "feature": "history-jump",
+      "kind": "dom",
+      "severity": "minor",
+      "needles": ["data-tab-id"],
+      "files": ["src/renderer/src/components/tab-bar/terminal-tabs/SortableTab.tsx"],
+      "usedIn": ["src/history-jump.ts"],
+      "note": "点恢复后用标签页确认会话真的打开；失效时会话照样打开，只是提示变成「会话暂未打开」"
+    },
+    {
+      "id": "jump-tab-active-attr",
+      "feature": "history-jump",
+      "kind": "dom",
+      "severity": "minor",
+      "needles": ["data-active"],
+      "files": ["src/renderer/src/components/tab-bar/terminal-tabs/SortableTab.tsx"],
+      "usedIn": ["src/history-jump.ts"],
+      "note": "判断哪个标签页在前台；失效时提示变成「会话暂未打开」"
+    },
+    {
+      "id": "jump-error-toast-attr",
+      "feature": "history-jump",
+      "kind": "dom",
+      "severity": "minor",
+      "needles": ["data-sonner-toast"],
+      "files": ["src/renderer/src/components/ui/sonner.tsx"],
+      "usedIn": ["src/history-jump.ts"],
+      "note": "读取 Orca 拒绝打开时的错误提示（如项目已移除）；失效时只是少了具体原因"
+    },
+    {
+      "id": "jump-error-toast-type",
+      "feature": "history-jump",
+      "kind": "dom",
+      "severity": "minor",
+      "needles": ["data-type"],
+      "files": [],
+      "usedIn": ["src/history-jump.ts"],
+      "note": "区分错误提示与普通提示，由提示组件库写入，只能在安装包里查；失效时只是少了具体原因"
     },
     {
       "id": "db-domain-file",

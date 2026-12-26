@@ -96,6 +96,7 @@ async function loadPanel(
     modelFamilies?: Record<string, unknown>
     workbuddyCredits?: Record<string, unknown>
     statsScanning?: boolean
+    jumpResult?: Record<string, unknown>
   } = {},
 ) {
   const ids = ['serverBar', 'viewTabs', 'searchInput', 'searchClear', 'refreshBtn', 'list', 'menuHost', 'toast']
@@ -115,7 +116,7 @@ async function loadPanel(
     async request(method: string, params?: unknown) {
       requests.push({ method, params: params === undefined ? undefined : JSON.parse(JSON.stringify(params)) })
       if (method === 'state.get' || method === 'state.refresh') return snapshot
-      if (method === 'sessions.jumpHistory') return { ok: true }
+      if (method === 'sessions.jumpHistory') return extra.jumpResult ?? { ok: true }
       if (method === 'sessions.search') return { results: extra.searchResults ?? [] }
       if (method === 'stats.get' || method === 'stats.refresh') {
         return {
@@ -229,6 +230,14 @@ describe('panel card actions', () => {
       hostLabel: '本机',
       envSelector: null,
     })
+  })
+
+  it('says why Orca did not open a session instead of claiming it is open', async () => {
+    const { els } = await loadPanel([fixtureFavorite], {
+      jumpResult: { ok: true, opened: false, message: 'Orca 未能打开：项目已从 Orca 中移除' },
+    })
+    await els.get('list')!.fire('click', target({ 'data-copy-title': 'fav:' + fixtureFavorite.id }))
+    assert.equal(els.get('toast')!.textContent, 'Orca 未能打开：项目已从 Orca 中移除')
   })
 
   it('keeps handoff available from the more menu', async () => {

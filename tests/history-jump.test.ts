@@ -130,6 +130,15 @@ function matchesSingleSelector(el: MockElement, sel: string): boolean {
   if (s === 'button[data-testid="ai-vault-session-resume"]:enabled') {
     return el.getAttribute('data-testid') === 'ai-vault-session-resume' && !el.hasAttribute('disabled')
   }
+  if (s === 'button[data-testid="ai-vault-session-jump-original-pane"]:enabled') {
+    return el.getAttribute('data-testid') === 'ai-vault-session-jump-original-pane' && !el.hasAttribute('disabled')
+  }
+  if (s === '[data-tab-id][data-active="true"]') {
+    return el.hasAttribute('data-tab-id') && el.getAttribute('data-active') === 'true'
+  }
+  if (s === '[data-sonner-toast][data-type="error"]') {
+    return el.hasAttribute('data-sonner-toast') && el.getAttribute('data-type') === 'error'
+  }
   if (s === 'button[data-activity-item-id]') {
     return el.tagName === 'BUTTON' && el.hasAttribute('data-activity-item-id')
   }
@@ -166,6 +175,7 @@ function createMockOrcaDom(opts: {
   const header = root.appendChild(new MockElement('div'))
   const panel = root.appendChild(new MockElement('div'))
   const menuPortal = root.appendChild(new MockElement('div'))
+  const tabStrip = root.appendChild(new MockElement('div'))
 
   let activeTab = opts.initialTab ?? 'plugin:demo.favorites/favorites-panel'
   let currentHost = opts.initialHost ?? '本地 Mac'
@@ -335,17 +345,37 @@ function createMockOrcaDom(opts: {
 
   return {
     runScript,
-    addNativeCard(sessionId: string, executionHostId = 'local') {
+    /** Shows `id` as the active tab, as Orca does once a session is open. */
+    openTab(id: string) {
+      for (const t of tabStrip.children) t.setAttribute('data-active', 'false')
+      tabStrip.appendChild(new MockElement('div', { 'data-tab-id': id, 'data-active': 'true' }))
+    },
+    showError(text: string) {
+      root.appendChild(new MockElement('li', { 'data-sonner-toast': '', 'data-type': 'error' }, text))
+    },
+    addNativeCard(
+      sessionId: string,
+      executionHostId = 'local',
+      card: { chatId?: string; action?: 'resume' | 'jump-original-pane' } = {},
+    ) {
       const row = panel.appendChild(new MockElement('div', { 'data-mock-history-row': '' }))
       const meta = row.appendChild(new MockElement('div', { 'data-testid': 'ai-vault-session-metadata' }))
       Object.assign(meta, {
         __reactFiber$fixture: {
           memoizedProps: {
-            session: { id: sessionId, agent: 'claude', sessionId, executionHostId },
+            session: {
+              id: sessionId,
+              agent: 'claude',
+              sessionId,
+              executionHostId,
+              ...(card.chatId ? { structuredSession: { sessionId: card.chatId } } : {}),
+            },
           },
         },
       })
-      return row.appendChild(new MockElement('button', { 'data-testid': 'ai-vault-session-resume' }))
+      return row.appendChild(
+        new MockElement('button', { 'data-testid': `ai-vault-session-${card.action ?? 'resume'}` }),
+      )
     },
     getState: () => ({
       activeTab,
@@ -437,21 +467,59 @@ describe('history jump host matching & renderer automation', () => {
     assert.equal(st.menuOpen, false)
   })
 
+  const openRequest = (sessionIds: string[]) =>
+    buildHistoryJumpRendererScript({ title: '同名的示例会话', hostKey: 'local', openNative: true, sessionIds })
+
   it('opens only the exact native session on the requested host', async () => {
     const dom = createMockOrcaDom()
     const wrongId = dom.addNativeCard('other-demo-id')
     const wrongHost = dom.addNativeCard('demo-id', 'runtime:demo')
     const target = dom.addNativeCard('demo-id')
-    const res = await dom.runScript(buildHistoryJumpRendererScript({
-      title: '同名的示例会话',
-      hostKey: 'local',
-      openNative: true,
-      sessionIds: ['demo-id'],
-    }))
+    target.onClick = () => dom.openTab('demo-terminal-tab')
+    const res = await dom.runScript(openRequest(['demo-id']))
     assert.equal(res.opened, true)
     assert.deepEqual(target.events, ['click'])
     assert.deepEqual(wrongId.events, [])
     assert.deepEqual(wrongHost.events, [])
+  })
+
+  it('waits for the tab of the clicked chat, not for any other tab that becomes active', async () => {
+    const dom = createMockOrcaDom()
+    const target = dom.addNativeCard('native-id', 'local', { chatId: 'demo-chat' })
+    target.onClick = () => {
+      dom.openTab('demo-terminal-tab')
+      setTimeout(() => dom.openTab('structured-agent-session-demo-chat'), 250)
+    }
+    const startedAt = Date.now()
+    const res = await dom.runScript(openRequest(['demo-chat']))
+    assert.equal(res.opened, true)
+    assert.ok(Date.now() - startedAt >= 250)
+  })
+
+  it('reports the error Orca shows instead of claiming the session is open', async () => {
+    const dom = createMockOrcaDom()
+    dom.showError('之前的无关提示')
+    const target = dom.addNativeCard('native-id', 'local', { chatId: 'demo-chat' })
+    target.onClick = () => dom.showError('项目已从 Orca 中移除\n知道了')
+    const res = await dom.runScript(openRequest(['demo-chat']))
+    assert.equal(res.ok, true)
+    assert.equal(res.opened, false)
+    assert.equal(res.openError, '项目已从 Orca 中移除')
+    assert.equal(dom.getState().searchValue, '同名的示例会话')
+  })
+
+  it('goes to a session that is already open and leaves the search alone when no card matches', async () => {
+    const open = createMockOrcaDom()
+    const pane = open.addNativeCard('demo-id', 'local', { action: 'jump-original-pane' })
+    assert.equal((await open.runScript(openRequest(['demo-id']))).opened, true)
+    assert.deepEqual(pane.events, ['click'])
+
+    const none = createMockOrcaDom()
+    const other = none.addNativeCard('other-demo-id')
+    const res = await none.runScript(openRequest(['demo-id']))
+    assert.equal(res.ok, true)
+    assert.equal(res.opened, undefined)
+    assert.deepEqual(other.events, [])
   })
 
   it('restores Favorites tab and fails silently when remote host is unavailable in dropdown', async () => {

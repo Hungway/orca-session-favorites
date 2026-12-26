@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "session-favorites",
   "name": "会话收藏",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "在 Orca 右侧边栏集中收藏、搜索与交接各服务器（本机 Mac 与远程 Linux 等）的智能体会话，支持按服务器隔离与快捷键一键收藏。",
   "author": {
     "name": "Hungway"

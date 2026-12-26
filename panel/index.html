@@ -1617,7 +1617,7 @@
             if (res?.opened) {
               showToast('已打开 Orca 会话')
             } else if (res && res.ok) {
-              showToast('已复制并跳转到智能体会话历史')
+              showToast(res.message || '已复制并跳转到智能体会话历史')
             } else {
               showToast((res && res.message) || '已复制，未能自动跳转')
             }
