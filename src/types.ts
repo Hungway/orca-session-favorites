@@ -51,6 +51,8 @@ export interface SessionRecord {
   workspaceName: string | null
   /** Owning Orca Bot name for a Bot main chat or side chat; null for ordinary sessions */
   botName?: string | null
+  /** Every member Bot of a group chat or group-chat tab; null for other sessions */
+  groupBotNames?: string[] | null
   cwd: string | null
   branch: string | null
   snippet: string | null
@@ -79,6 +81,7 @@ export interface FavoriteItem {
   workspaceId: string | null
   workspaceName: string | null
   botName?: string | null
+  groupBotNames?: string[] | null
   cwd: string | null
   branch: string | null
   snippet: string | null
@@ -150,6 +153,13 @@ export interface PanelStateSnapshot {
   historySessions: SessionRecord[]
   updatedAt: number
   healthNotice?: string | null
+}
+
+/** The Bot or group-chat tag a list is narrowed to. `key` is the Bot name, or the encoded group id. */
+export interface SessionTag {
+  kind: 'bot' | 'group'
+  key: string
+  hostKey: string
 }
 
 export interface SearchSessionsResponse {

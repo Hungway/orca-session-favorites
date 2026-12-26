@@ -213,6 +213,8 @@
       .icon-btn:focus-visible,
       .seg-btn:focus-visible,
       .view-tab:focus-visible,
+      .tag-link:focus-visible,
+      .tag-filter:focus-visible,
       .filter-pill:focus-visible,
       .agent-group-head:focus-visible,
       .stats-group-head:focus-visible,
@@ -591,6 +593,30 @@
         text-overflow: ellipsis;
       }
 
+      /* A Bot or group tag looks like the other tags until it is pointed at. */
+      .tag-link {
+        margin: 0;
+        font-family: inherit;
+        font-weight: inherit;
+        line-height: inherit;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+      }
+
+      .tag-link > span,
+      .tag-filter > span {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      @media (hover: hover) {
+        .tag-link:hover {
+          background: var(--muted);
+          color: var(--fg);
+        }
+      }
+
       .tag-host {
         font-weight: 600;
       }
@@ -853,6 +879,43 @@
 
       .filter-strip {
         justify-content: space-between;
+      }
+
+      .tag-filter {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        min-width: 0;
+        min-height: 24px;
+        margin: 0 0 0 -4px;
+        padding: 0 7px 0 9px;
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        background: var(--bg);
+        color: var(--fg);
+        font: inherit;
+        font-weight: 500;
+        white-space: nowrap;
+        cursor: pointer;
+      }
+
+      .tag-filter svg {
+        flex-shrink: 0;
+        color: var(--fg-muted);
+      }
+
+      .tag-filter + .num {
+        flex-shrink: 0;
+      }
+
+      @media (hover: hover) {
+        .tag-filter:hover {
+          background: var(--muted);
+        }
+
+        .tag-filter:hover svg:last-child {
+          color: var(--fg);
+        }
       }
 
       .filter-pills {
@@ -2227,6 +2290,8 @@
           dialog: null, // the open folder dialog
           searchFolderExpansion: new Map(),
           multiTurnOnly: false,
+          tag: null, // the Bot or group the history view is narrowed to: { kind, key, hostKey, label, from }
+          tagSectionExpansion: new Map(),
           historyGroupExpansion: new Map(),
           searchGroupExpansion: new Map(),
           tokenStatsById: {},
@@ -2392,6 +2457,7 @@
           Pin: '<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
           PinOff: '<path d="M12 17v5"/><path d="M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89"/><path d="m2 2 20 20"/><path d="M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11"/>',
           Plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+          X: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
           Pipette: '<path d="m12 9-8.414 8.414A2 2 0 0 0 3 18.828v1.344a2 2 0 0 1-.586 1.414A2 2 0 0 1 3.828 21h1.344a2 2 0 0 0 1.414-.586L15 12"/><path d="m18 9 .4.4a1 1 0 1 1-3 3l-3.8-3.8a1 1 0 1 1 3-3l.4.4 3.4-3.4a1 1 0 1 1 3 3z"/><path d="m2 22 .414-.414"/>',
           ImagePlus: '<path d="M16 5h6"/><path d="M19 2v6"/><path d="M21 11.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7.5"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/><circle cx="9" cy="9" r="2"/>',
           ChevronLeft: '<path d="m15 18-6-6 6-6"/>',
@@ -2557,6 +2623,8 @@
             els.searchInput.placeholder = '搜索' + hostPrefix + '收藏会话…'
           } else if (state.selectedView === 'stats') {
             els.searchInput.placeholder = '筛选' + hostPrefix + '统计会话…'
+          } else if (state.tag) {
+            els.searchInput.placeholder = '搜索「' + state.tag.label + '」的会话…'
           } else if (hostObj && hostObj.kind === 'environment') {
             els.searchInput.placeholder = '输入关键词搜索 ' + hostObj.label + ' 远程历史…'
           } else {
@@ -2571,10 +2639,32 @@
           return false
         }
 
+        function isGroupChat(item) {
+          return Boolean(item.sessionId?.startsWith('bot-group-room:'))
+        }
+
+        /** Keep in step with `sessionHasTag` in src/model.ts. */
+        function sessionHasTag(item, tag) {
+          if (item.hostKey !== tag.hostKey) return false
+          const inGroup = isGroupChat(item)
+          // Groups may share a name, so a group is matched by its id.
+          if (tag.kind === 'group') return inGroup && item.sessionId.split(':')[1] === tag.key
+          return item.botName === tag.key || (inGroup && (item.groupBotNames || []).includes(tag.key))
+        }
+
+        /** The owner archives a chat by ending its title with 归档. */
+        function isArchivedSession(item) {
+          return /归档$/.test(String(item.title || '').trim())
+        }
+
+        /** A Bot or group filter lists everything it has, so 仅多轮 does not apply to it. */
+        function scopeHistory(items) {
+          if (state.tag) return items.filter((s) => sessionHasTag(s, state.tag))
+          return state.multiTurnOnly ? items.filter(isMultiTurnSession) : items
+        }
+
         function getVisibleHistoryBase() {
-          return state.multiTurnOnly
-            ? state.historySessions.filter(isMultiTurnSession)
-            : state.historySessions
+          return scopeHistory(state.historySessions)
         }
 
         function getCurrentHistoryDataset() {
@@ -2590,10 +2680,7 @@
           } else {
             base = state.historySessions
           }
-          if (state.multiTurnOnly) {
-            base = base.filter(isMultiTurnSession)
-          }
-          return base
+          return scopeHistory(base)
         }
 
         function renderServerBar() {
@@ -3185,6 +3272,91 @@
           return 'tag-host-r' + ((idx >= 0 ? idx : 0) % 3)
         }
 
+        function isActiveTag(tag) {
+          const t = state.tag
+          return Boolean(t && t.kind === tag.kind && t.key === tag.key && t.hostKey === tag.hostKey)
+        }
+
+        function tagLinkHtml(tag, className, inner) {
+          return (
+            '<button class="tag tag-link' + className + '" type="button" data-tag-kind="' + tag.kind +
+            '" data-tag-key="' + escapeHtml(tag.key) +
+            '" data-tag-host="' + escapeHtml(tag.hostKey) +
+            '" data-tag-label="' + escapeHtml(tag.label) +
+            '" title="' + (isActiveTag(tag) ? '退出筛选' : '查看「' + escapeHtml(tag.label) + '」的全部会话') +
+            '">' + inner + '</button>'
+          )
+        }
+
+        /** Shows every session of a Bot or a group in the history view, and remembers where it was opened from. */
+        function openTag(tag) {
+          const from = state.tag?.from || {
+            view: state.selectedView,
+            query: state.query,
+            scrollTop: els.list.scrollTop || 0,
+            results: state.remoteSearchResults,
+            resultsQuery: state.remoteSearchQuery,
+            resultsHost: state.remoteSearchHost,
+          }
+          state.tag = { ...tag, from }
+          state.tagSectionExpansion.clear()
+          showTagChange('history', '')
+          els.list.scrollTop = 0
+        }
+
+        function closeTag() {
+          const from = state.tag?.from
+          if (!from) return
+          state.tag = null
+          showTagChange(from.view, from.query, from)
+          els.list.scrollTop = from.scrollTop
+        }
+
+        function showTagChange(view, query, results) {
+          clearTimeout(searchTimer)
+          searchSeq += 1
+          state.searching = false
+          state.selectedView = view
+          state.query = query
+          els.searchInput.value = query
+          state.remoteSearchResults = results?.results || null
+          state.remoteSearchQuery = results?.resultsQuery || ''
+          state.remoteSearchHost = results?.resultsHost || ''
+          state.remoteSearchError = null
+          state.expandedKey = null
+          state.handoffKey = null
+          state.menu = null
+          renderAll()
+          if (view === 'history' && query.trim()) void runRemoteSearch(false)
+        }
+
+        function tagSectionsHtml(items, renderItem) {
+          const archived = items.filter(isArchivedSession)
+          const rest = items.filter((s) => !isArchivedSession(s))
+          const joined = state.tag.kind === 'bot' ? rest.filter(isGroupChat) : []
+          const sections = [
+            { id: 'archived', label: '已归档', items: archived },
+            { id: 'open', label: '未归档', items: rest.filter((s) => !joined.includes(s)) },
+            { id: 'groups', label: '参与的群聊', items: joined },
+          ].filter((section) => section.items.length > 0)
+          if (sections.length === 1 && sections[0].id === 'open') return sections[0].items.map(renderItem).join('')
+          return sections
+            .map((section) => {
+              const isOpen = state.tagSectionExpansion.get(section.id) ?? true
+              return (
+                '<section class="agent-group">' +
+                '<button class="agent-group-head" type="button" data-toggle-tag-section="' + section.id +
+                '" aria-expanded="' + String(isOpen) + '">' +
+                '<span>' + section.label + '</span>' +
+                '<span class="agent-group-right"><span class="agent-count-pill num">' + section.items.length + '</span>' +
+                ICONS.groupChevron + '</span></button>' +
+                (isOpen ? '<div class="agent-group-body">' + section.items.map(renderItem).join('') + '</div>' : '') +
+                '</section>'
+              )
+            })
+            .join('')
+        }
+
         function renderCard(cardKey, item, opts) {
           const isFavTab = opts.isFavTab
           const starred = opts.starred
@@ -3243,22 +3415,24 @@
                 '</span>',
             )
           }
-          const groupRoom = item.sessionId?.startsWith('bot-group-room:')
+          const groupRoom = isGroupChat(item)
           if (groupRoom) {
-            tags.push('<span class="tag">' +
-              (item.workspaceName ? '群聊标签 · ' + escapeHtml(item.workspaceName) : '群聊') +
-              '</span>')
+            tags.push(
+              tagLinkHtml(
+                { kind: 'group', key: item.sessionId.split(':')[1], hostKey: item.hostKey, label: item.workspaceName || item.title },
+                '',
+                '<span>' + (item.workspaceName ? '群聊标签 · ' + escapeHtml(item.workspaceName) : '群聊') + '</span>',
+              ),
+            )
           }
           if (item.botName) {
             // Bot chats live in the Bot's own folder workspace, so the Bot name replaces the workspace tag.
             tags.push(
-              '<span class="tag tag-bot" title="Orca Bot：' +
-                escapeHtml(item.botName) +
-                '">' +
-                ICONS.bot +
-                '<span>' +
-                escapeHtml(item.botName) +
-                '</span></span>',
+              tagLinkHtml(
+                { kind: 'bot', key: item.botName, hostKey: item.hostKey, label: item.botName },
+                ' tag-bot',
+                ICONS.bot + '<span>' + escapeHtml(item.botName) + '</span>',
+              ),
             )
           } else if (item.workspaceName && !groupRoom) {
             tags.push(
@@ -3814,8 +3988,15 @@
               )
             : dataset.filter((s) => matchesFilter(s, state.selectedHost, ''))
 
-          const filterStrip =
-            '<div class="filter-strip">' +
+          const filterStrip = state.tag
+            ? '<div class="filter-strip">' +
+              '<button class="tag-filter" type="button" data-tag-clear title="退出筛选" aria-label="退出筛选：' +
+              escapeHtml(state.tag.label) + '">' +
+              (state.tag.kind === 'bot' ? ICONS.bot : '') +
+              '<span>' + escapeHtml(state.tag.label) + '</span>' + lucide('X', 12) + '</button>' +
+              '<span class="num">共 ' + filtered.length + ' 个</span>' +
+              '</div>'
+            : '<div class="filter-strip">' +
             '<span class="num">共 ' +
             filtered.length +
             ' 个</span>' +
@@ -3830,7 +4011,7 @@
             '</div>'
 
           const remoteHint =
-            !trimmed && hostObj && hostObj.kind === 'environment' && filtered.length <= 3
+            !state.tag && !trimmed && hostObj && hostObj.kind === 'environment' && filtered.length <= 3
               ? '<div class="remote-hint">' +
                 escapeHtml(hostObj.label) +
                 ' 未读取到完整远程历史缓存，可输入关键词全文搜索，或检查本机 SSH 别名配置。</div>'
@@ -3847,12 +4028,32 @@
               '<div>' +
               escapeHtml(
                 state.remoteSearchError ||
-                  (state.multiTurnOnly
+                  (state.tag
+                    ? trimmed
+                      ? '换个关键词试试，或退出筛选后再搜。'
+                      : '切换到「全部」服务器查看。'
+                    : state.multiTurnOnly
                     ? '当前筛选为「仅多轮」，可切回「全部」查看。'
                     : '输入标题、项目名或对话关键词可全文检索。'),
               ) +
               '</div>' +
               '</div>'
+            return
+          }
+
+          const histDupKeys = findDuplicateTitleKeys(filtered)
+          const renderItem = (s) => {
+            const key = 'hist:' + s.favoriteId
+            cardIndex.set(key, { item: s, favoriteId: s.favoriteId, isFavTab: false })
+            return renderCard(key, s, {
+              isFavTab: false,
+              starred: favIds.has(s.favoriteId),
+              live: liveMap.get(s.favoriteId) || null,
+              showStartTime: histDupKeys.has(titleDisambigKey(s)),
+            })
+          }
+          if (state.tag) {
+            els.list.innerHTML = filterStrip + tagSectionsHtml(filtered, renderItem)
             return
           }
 
@@ -3872,7 +4073,6 @@
                 return latestB - latestA
               })
 
-          const histDupKeys = findDuplicateTitleKeys(filtered)
           const groupExpansion = trimmed ? state.searchGroupExpansion : state.historyGroupExpansion
           const defaultExpanded = Boolean(trimmed) || groups.length === 1
           const groupsHtml = groups
@@ -3880,18 +4080,7 @@
               const isOpen = groupExpansion.get(agentKey) ?? defaultExpanded
               const cardsHtml = isOpen
                 ? '<div class="agent-group-body">' +
-                  items
-                    .map((s) => {
-                      const key = 'hist:' + s.favoriteId
-                      cardIndex.set(key, { item: s, favoriteId: s.favoriteId, isFavTab: false })
-                      return renderCard(key, s, {
-                        isFavTab: false,
-                        starred: favIds.has(s.favoriteId),
-                        live: liveMap.get(s.favoriteId) || null,
-                        showStartTime: histDupKeys.has(titleDisambigKey(s)),
-                      })
-                    })
-                    .join('') +
+                  items.map(renderItem).join('') +
                   '</div>'
                 : ''
 
@@ -4060,6 +4249,7 @@
             const res = await window.orca.plugin.request('sessions.search', {
               query: q,
               hostKey: state.selectedHost,
+              ...(state.tag ? { tag: { kind: state.tag.kind, key: state.tag.key, hostKey: state.tag.hostKey } } : {}),
             })
             if (mySeq !== searchSeq) return
             state.remoteSearchResults = Array.isArray(res?.results) ? res.results : []
@@ -4866,7 +5056,7 @@
 
         els.list.addEventListener('pointerdown', (e) => {
           if (e.button !== 0 || e.pointerType === 'touch' || state.selectedView !== 'favorites') return
-          if (e.target.closest('button:not(.card-title-btn):not(.folder-name), input, select, textarea, form, .drawer')) return
+          if (e.target.closest('button:not(.card-title-btn):not(.folder-name):not(.tag-link), input, select, textarea, form, .drawer')) return
           const row = e.target.closest('[data-folder-row]')
           const card = row ? null : e.target.closest('[data-favorite]')
           if (!row && !card) return
@@ -5146,6 +5336,11 @@
           const btn = e.target.closest('[data-view]')
           if (!btn) return
           state.selectedView = btn.getAttribute('data-view') || 'favorites'
+          if (state.tag) {
+            state.tag = null
+            state.remoteSearchResults = null
+            state.remoteSearchQuery = ''
+          }
           state.handoffKey = null
           state.expandedKey = null
           state.menu = null
@@ -5194,6 +5389,34 @@
           if (multiBtn) {
             state.multiTurnOnly = multiBtn.getAttribute('data-multi-filter') === 'multi'
             renderAll()
+            return
+          }
+
+          if (e.target.closest('[data-tag-clear]')) {
+            closeTag()
+            return
+          }
+
+          const tagBtn = e.target.closest('[data-tag-kind]')
+          if (tagBtn) {
+            const tag = {
+              kind: tagBtn.getAttribute('data-tag-kind'),
+              key: tagBtn.getAttribute('data-tag-key'),
+              hostKey: tagBtn.getAttribute('data-tag-host'),
+              label: tagBtn.getAttribute('data-tag-label'),
+            }
+            if (isActiveTag(tag)) closeTag()
+            else openTag(tag)
+            return
+          }
+
+          const tagSectionBtn = e.target.closest('[data-toggle-tag-section]')
+          if (tagSectionBtn) {
+            state.tagSectionExpansion.set(
+              tagSectionBtn.getAttribute('data-toggle-tag-section'),
+              tagSectionBtn.getAttribute('aria-expanded') !== 'true',
+            )
+            renderList()
             return
           }
 

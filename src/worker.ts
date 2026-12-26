@@ -33,8 +33,10 @@ import {
   isGroupHistorySession,
   mergeCompleteAndCliSessions,
   normalizeHostKeyFromWorkspaceHostId,
+  parseSessionTag,
   parseStoredFavorites,
   resolveDesktopWorkspaceId,
+  sessionHasTag,
   splitSearchTerms,
   syncFavoritesWithLiveSessions,
   toggleFavoriteInList,
@@ -918,8 +920,10 @@ export default function activate(orca: OrcaWorkerApi) {
       const empty: SearchSessionsResponse = { query: '', hostKey, results: [] }
       return empty
     }
-    const targetHosts =
-      hostKey === 'all' ? hosts : hosts.filter((h) => h.key === hostKey)
+    const tag = parseSessionTag(input?.tag)
+    const targetHosts = hosts.filter(
+      (h) => (hostKey === 'all' || h.key === hostKey) && (!tag || h.key === tag.hostKey),
+    )
     // Some hosts read a multi-word query as "any word", others as a phrase, so each word is also
     // searched on its own and the plugin decides: every word must appear somewhere.
     const terms = splitSearchTerms(query).slice(0, 6)
@@ -972,7 +976,8 @@ export default function activate(orca: OrcaWorkerApi) {
           allowedBotSessionIds: botSessionNames,
         }),
     )
-    const merged = filterAndRankSearchResults(candidates, query, bodyHitsByTerm).slice(0, 200)
+    const scoped = tag ? candidates.filter((s) => sessionHasTag(s, tag)) : candidates
+    const merged = filterAndRankSearchResults(scoped, query, bodyHitsByTerm).slice(0, 200)
     const out: SearchSessionsResponse = {
       query,
       hostKey,

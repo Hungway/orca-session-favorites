@@ -17,6 +17,7 @@ export function toPanelSession(s: SessionRecord): SessionRecord {
     workspaceId: s.workspaceId,
     workspaceName: s.workspaceName,
     botName: s.botName ?? null,
+    groupBotNames: s.groupBotNames ?? null,
     cwd: s.cwd,
     branch: s.branch,
     snippet: s.snippet && s.snippet.length > 100 ? `${s.snippet.slice(0, 100)}…` : s.snippet,

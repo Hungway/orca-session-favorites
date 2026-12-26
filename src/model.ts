@@ -3,6 +3,7 @@ import type {
   HostInfo,
   SessionRecord,
   SessionSourceKind,
+  SessionTag,
   TranscriptMessage,
   WorkspaceSnapshot,
 } from './types.ts'
@@ -13,6 +14,24 @@ export function groupHistorySessionId(groupId: string, threadId: string | null):
 
 export function isGroupHistorySession(sessionId: string): boolean {
   return sessionId.startsWith('bot-group-room:')
+}
+
+export function parseSessionTag(raw: any): SessionTag | null {
+  if (raw?.kind !== 'bot' && raw?.kind !== 'group') return null
+  if (typeof raw.key !== 'string' || !raw.key || typeof raw.hostKey !== 'string') return null
+  return { kind: raw.kind, key: raw.key, hostKey: raw.hostKey }
+}
+
+/** Keep in step with `sessionHasTag` in panel/index.html. */
+export function sessionHasTag(
+  s: Pick<SessionRecord, 'hostKey' | 'sessionId' | 'botName' | 'groupBotNames'>,
+  tag: SessionTag,
+): boolean {
+  if (s.hostKey !== tag.hostKey) return false
+  const inGroup = isGroupHistorySession(s.sessionId)
+  // Groups may share a name, so a group is matched by its id.
+  if (tag.kind === 'group') return inGroup && s.sessionId.split(':')[1] === tag.key
+  return s.botName === tag.key || (inGroup && (s.groupBotNames ?? []).includes(tag.key))
 }
 
 export function buildFavoriteId(hostKey: string, agent: string, sessionId: string): string {
@@ -362,6 +381,9 @@ export function parseStoredFavorites(raw: unknown): FavoriteItem[] {
       workspaceName:
         typeof e.workspaceName === 'string' && e.workspaceName ? e.workspaceName : null,
       botName: typeof e.botName === 'string' && e.botName ? e.botName : null,
+      groupBotNames: Array.isArray(e.groupBotNames)
+        ? [...new Set(e.groupBotNames.filter((name): name is string => typeof name === 'string' && Boolean(name)))]
+        : null,
       cwd: typeof e.cwd === 'string' && e.cwd ? e.cwd : null,
       branch: typeof e.branch === 'string' && e.branch ? e.branch : null,
       snippet: typeof e.snippet === 'string' && e.snippet ? e.snippet : null,
@@ -404,6 +426,7 @@ export function sessionToFavorite(session: SessionRecord, now = Date.now()): Fav
     workspaceId: session.workspaceId,
     workspaceName: session.workspaceName,
     botName: session.botName ?? null,
+    groupBotNames: session.groupBotNames ?? null,
     cwd: session.cwd,
     branch: session.branch,
     snippet: session.snippet,
@@ -641,6 +664,7 @@ export function syncFavoritesWithLiveSessions(
       workspaceId: live.workspaceId ?? fav.workspaceId,
       workspaceName: live.workspaceName ?? fav.workspaceName,
       botName: live.botName ?? fav.botName ?? null,
+      groupBotNames: live.groupBotNames ?? fav.groupBotNames ?? null,
       cwd: live.cwd ?? fav.cwd,
       branch: live.branch ?? fav.branch,
       createdAt: minPositiveTimestamp(fav.createdAt, live.createdAt),

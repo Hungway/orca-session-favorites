@@ -268,7 +268,7 @@ describe('panel Bot tag', () => {
     const { els } = await loadPanel([botFavorite, fixtureFavorite])
     const list = els.get('list')!.innerHTML
     const botCard = list.split('<article class="card"')[1]
-    assert.match(botCard, /class="tag tag-bot"[^>]*>[\s\S]*?<span>示例助手<\/span>/)
+    assert.match(botCard, /class="tag tag-link tag-bot"[^>]*>[\s\S]*?<span>示例助手<\/span>/)
     assert.doesNotMatch(botCard, /示例工作区/)
     const input = els.get('searchInput')!
     input.value = '示例助手'
@@ -276,6 +276,119 @@ describe('panel Bot tag', () => {
     const filtered = els.get('list')!.innerHTML
     assert.equal(filtered.split('<article class="card"').length - 1, 1)
     assert.match(filtered, /示例 Bot 主聊天/)
+  })
+})
+
+describe('panel Bot and group filter', () => {
+  const hosts = [
+    { key: 'local', label: '本机', kind: 'local', online: true },
+    { key: 'env:demo', label: '示例服务器', kind: 'environment', online: true },
+  ]
+  const now = Date.now()
+  const session = (id: string, title: string, minutesAgo: number, extra: Record<string, unknown> = {}) => ({
+    favoriteId: 'local::claude::' + id,
+    hostKey: 'local',
+    hostLabel: '本机',
+    agent: 'claude',
+    sessionId: id,
+    title,
+    updatedAt: now - minutesAgo * 60_000,
+    turnCount: 5,
+    ...extra,
+  })
+  const room = (groupId: string, threadId: string, title: string, minutesAgo: number, members: string[]) =>
+    session(`bot-group-room:${groupId}:${threadId}`, title, minutesAgo, {
+      workspaceName: threadId ? '示例群' : null,
+      botName: members[0],
+      groupBotNames: members,
+    })
+  const historySessions = [
+    session('chat-now', '示例主聊天', 1, { botName: '示例助手', turnCount: 1, messageCount: 1 }),
+    room('g1', '', '示例群', 2, ['示例顾问', '示例助手']),
+    session('plain', '普通会话', 3),
+    room('g1', 't1', '示例标签一', 4, ['示例顾问']),
+    room('g2', 't1', '同名群的标签', 5, ['示例顾问']),
+    session('chat-side', '示例侧聊', 6, { botName: '示例助手' }),
+    session('remote', '远程聊天', 7, { hostKey: 'env:demo', hostLabel: '示例服务器', botName: '示例助手' }),
+    session('chat-old-1', '2026-12示例归档', 8, { botName: '示例助手' }),
+    session('other-old', '2026-12别人的归档', 9, { botName: '示例顾问' }),
+    room('g1', 't2', '旧标签归档', 10, ['示例顾问', '示例助手']),
+    session('chat-old-2', '2026-11示例归档 ', 11, { botName: '示例助手' }),
+  ]
+  const favorites = [{ ...historySessions[0], id: 'local::claude::chat-now', favoritedAt: now }]
+  const tag = (kind: string, key: string, label = key, hostKey = 'local') =>
+    target({ 'data-tag-kind': kind, 'data-tag-key': key, 'data-tag-host': hostKey, 'data-tag-label': label })
+  const titles = (html: string) => [...html.matchAll(/<span class="card-title-text">([^<]*)</g)].map((m) => m[1].trim())
+  const heads = (html: string) =>
+    [...html.matchAll(/data-toggle-tag-section="[^"]*"[^>]*><span>([^<]*)<\/span>.*?num">(\d+)</g)].map((m) => m[1] + ' ' + m[2])
+
+  it('lists every chat of a Bot: archived first, then open ones, then its group chats', async () => {
+    const { els, requests } = await loadPanel(favorites, { hosts, historySessions })
+    const list = els.get('list')!
+    await list.fire('click', tag('bot', '示例助手'))
+    assert.deepEqual(heads(list.innerHTML), ['已归档 3', '未归档 2', '参与的群聊 1'])
+    assert.deepEqual(titles(list.innerHTML), [
+      '2026-12示例归档', '旧标签归档', '2026-11示例归档', '示例主聊天', '示例侧聊', '示例群',
+    ])
+    assert.match(list.innerHTML, /data-tag-clear[^>]*>.*?<span>示例助手<\/span>/)
+    assert.match(list.innerHTML, /共 6 个/)
+    assert.match(els.get('viewTabs')!.innerHTML, /class="view-tab active"[^>]*data-view="history"/)
+    assert.match(els.get('serverBar')!.innerHTML, /data-host="local">.*?seg-count num">6</)
+    assert.equal(requests.some((r) => r.method === 'sessions.jumpHistory'), false)
+
+    await list.fire('click', target({ 'data-toggle-tag-section': 'archived', 'aria-expanded': 'true' }))
+    assert.deepEqual(titles(list.innerHTML), ['示例主聊天', '示例侧聊', '示例群'])
+  })
+
+  it('matches a group by its id, not by its name', async () => {
+    const { els } = await loadPanel(favorites, { hosts, historySessions })
+    const list = els.get('list')!
+    await list.fire('click', tag('group', 'g1', '示例群'))
+    assert.deepEqual(heads(list.innerHTML), ['已归档 1', '未归档 2'])
+    assert.deepEqual(titles(list.innerHTML), ['旧标签归档', '示例群', '示例标签一'])
+    await list.fire('click', tag('group', 'g2', '示例群'))
+    assert.deepEqual(heads(list.innerHTML), [], 'a single open section needs no heading')
+    assert.deepEqual(titles(list.innerHTML), ['同名群的标签'])
+  })
+
+  it('goes back to the tab, search and scroll position it was opened from', async () => {
+    const { els } = await loadPanel(favorites, { hosts, historySessions })
+    const list = els.get('list')! as FakeEl & { scrollTop: number }
+    const input = els.get('searchInput')!
+    input.value = '示例'
+    await input.fire('input', {})
+    list.scrollTop = 240
+    await list.fire('click', tag('bot', '示例助手'))
+    assert.equal(input.value, '')
+    assert.equal(list.scrollTop, 0)
+    await list.fire('click', tag('group', 'g1', '示例群'))
+    await list.fire('click', target({ 'data-tag-clear': '' }))
+    assert.match(els.get('viewTabs')!.innerHTML, /class="view-tab active"[^>]*data-view="favorites"/)
+    assert.equal(input.value, '示例')
+    assert.equal(list.scrollTop, 240)
+
+    await list.fire('click', tag('bot', '示例助手'))
+    await list.fire('click', tag('bot', '示例助手'))
+    assert.match(els.get('viewTabs')!.innerHTML, /class="view-tab active"[^>]*data-view="favorites"/)
+  })
+
+  it('searches inside the filter, and drops the filter when another tab is chosen', async () => {
+    const { els, requests } = await loadPanel(favorites, { hosts, historySessions, searchResults: historySessions })
+    const list = els.get('list')!
+    await list.fire('click', tag('bot', '示例助手'))
+    const input = els.get('searchInput')!
+    assert.equal(input.placeholder, '搜索「示例助手」的会话…')
+    input.value = '归档'
+    await input.fire('input', {})
+    assert.deepEqual(titles(list.innerHTML), ['2026-12示例归档', '旧标签归档', '2026-11示例归档'])
+    await input.fire('keydown', { key: 'Enter' })
+    await new Promise((r) => setTimeout(r, 0))
+    const search = requests.find((r) => r.method === 'sessions.search')
+    assert.deepEqual((search!.params as { tag: unknown }).tag, { kind: 'bot', key: '示例助手', hostKey: 'local' })
+    assert.equal(titles(list.innerHTML).includes('普通会话'), false)
+
+    await els.get('viewTabs')!.fire('click', target({ 'data-view': 'history' }))
+    assert.doesNotMatch(list.innerHTML, /data-tag-clear/)
   })
 })
 

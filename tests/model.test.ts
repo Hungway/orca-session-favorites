@@ -18,10 +18,14 @@ import {
   matchTerminalHandle,
   mergeCompleteAndCliSessions,
   normalizeHostKeyFromWorkspaceHostId,
+  groupHistorySessionId,
   normalizeHosts,
+  parseSessionTag,
   parseStoredFavorites,
   resolveDesktopWorkspaceId,
   resolveVerifiedResumableSessionId,
+  sessionHasTag,
+  sessionToFavorite,
   syncFavoritesWithLiveSessions,
   toggleFavoriteInList,
   updateFavoriteInList,
@@ -878,5 +882,39 @@ describe('title preservation, cli worktree selector & handoff prompt', () => {
     const distinctB = deduped.find((s) => s.orcaSessionId === 'orca-parent-b')
     assert.ok(distinctB)
     assert.equal(distinctB.createdAt, 1_700_200_000_000)
+  })
+})
+
+describe('Bot and group tags', () => {
+  const room = (groupId: string, hostKey = 'local') =>
+    makeSession({ hostKey, sessionId: groupHistorySessionId(groupId, 't:1') })
+
+  it('matches a Bot by its own chats and the groups it is in, on the same server only', () => {
+    const tag = { kind: 'bot' as const, key: '示例助手', hostKey: 'local' }
+    const own = { ...makeSession(), botName: '示例助手' }
+    assert.equal(sessionHasTag(own, tag), true)
+    assert.equal(sessionHasTag({ ...own, hostKey: 'env:demo' }, tag), false)
+    assert.equal(sessionHasTag({ ...makeSession(), botName: '示例顾问' }, tag), false)
+    const joined = { ...room('g1'), botName: '示例顾问', groupBotNames: ['示例顾问', '示例助手'] }
+    assert.equal(sessionHasTag(joined, tag), true)
+    // Favorites saved before 0.4.0 know only one member.
+    assert.equal(sessionHasTag({ ...room('g1'), botName: '示例助手' }, tag), true)
+    assert.equal(sessionHasTag({ ...room('g1'), botName: '示例顾问' }, tag), false)
+  })
+
+  it('matches a group by its encoded id', () => {
+    const id = '组 1:甲'
+    const tag = { kind: 'group' as const, key: encodeURIComponent(id), hostKey: 'local' }
+    assert.equal(sessionHasTag(room(id), tag), true)
+    assert.equal(sessionHasTag(room('组 1'), tag), false)
+    assert.equal(sessionHasTag(makeSession(), tag), false)
+  })
+
+  it('refuses malformed tags and keeps the member names of a favorite', () => {
+    assert.equal(parseSessionTag(undefined), null)
+    assert.equal(parseSessionTag({ kind: 'other', key: 'a', hostKey: 'local' }), null)
+    assert.equal(parseSessionTag({ kind: 'bot', key: '', hostKey: 'local' }), null)
+    const fav = sessionToFavorite({ ...room('g1'), groupBotNames: ['示例助手'] })
+    assert.deepEqual(parseStoredFavorites(JSON.parse(JSON.stringify([fav])))[0].groupBotNames, ['示例助手'])
   })
 })

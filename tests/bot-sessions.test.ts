@@ -184,6 +184,8 @@ describe('Bot session classification from Orca bookkeeping', () => {
     assert.equal(thread.title, '示例历史标签')
     assert.equal(thread.threadId, 't1')
     assert.ok(thread.aliases.includes('native-former-thread-member'))
+    const former = thread.candidates.find((c: any) => c.orcaSessionId === 'former-thread-member')
+    assert.equal(former.botName, '示例 Bot 乙', 'a replaced member is named through its own workspace')
     assert.ok(!room.aliases.includes('native-former-thread-member'))
   })
 

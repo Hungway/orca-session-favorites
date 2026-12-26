@@ -335,6 +335,8 @@ if os.path.exists(domain_db):
                             "messageCount": mc,
                             "turnCount": ut,
                             "snippet": reply[:160] if isinstance(reply, str) else "",
+                            # The group keeps only the session id of a replaced member; its workspace still names the Bot.
+                            "botName": bot_ctx["ws_to_bot"].get(ws_id),
                         }
                     excluded_session_ids.add(sid)
                     if latest_native:
@@ -499,7 +501,7 @@ for room in bot_ctx["rooms"]:
         if not index_rows and record["messageCount"] <= 0:
             continue
         latest = max(index_rows, key=lambda row: (row["updatedAt"] or ""), default=None)
-        candidates.append({**record, "botName": bot_name, "indexRow": latest})
+        candidates.append({**record, "botName": bot_name or record["botName"], "indexRow": latest})
     if candidates:
         group_rooms.append({**room, "candidates": candidates, "aliases": sorted(aliases)})
 
@@ -1183,6 +1185,9 @@ export async function loadCompleteSessionsFromHostStore(
       workspaceId: room.workspaceId,
       workspaceName: room.threadId ? room.groupName : null,
       botName: member.botName ?? null,
+      groupBotNames: [
+        ...new Set(room.candidates.map((c) => c.botName).filter((name): name is string => Boolean(name))),
+      ],
       cwd: null,
       branch: null,
       snippet: cleanSnippet(indexed?.snippet || member.snippet),
