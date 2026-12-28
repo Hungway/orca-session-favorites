@@ -138,7 +138,7 @@ describe('token usage math and formatting', () => {
 
   it('round-trips stored v3 cache, ignores malformed entries, and drops Pi', () => {
     const parsed = parseStoredTokenCache({
-      version: 3,
+      version: 4,
       hostAgents: {
         'local::claude': {
           fp: 'abc123',
@@ -708,7 +708,7 @@ describe('host-wide transcript scanning, cross-file global dedup, unlisted bucke
 
     const snap = buildTokenStatsSnapshot(
       sessions,
-      { version: 3, hostAgents: cold.hostAgents },
+      { version: 4, hostAgents: cold.hostAgents },
       { scanning: false, updatedAt: 1 },
     )
 
@@ -806,7 +806,7 @@ describe('host-wide transcript scanning, cross-file global dedup, unlisted bucke
     assert.equal(inc.unchangedAgents, 4)
     const snapAfter = buildTokenStatsSnapshot(
       sessions,
-      { version: 3, hostAgents: inc.hostAgents },
+      { version: 4, hostAgents: inc.hostAgents },
       { scanning: false, updatedAt: 2 },
     )
     assert.equal(snapAfter.bySessionId[sRoom.favoriteId]?.byAgent?.codebuddy?.totalTokens, 12400)

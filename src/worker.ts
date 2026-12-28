@@ -75,7 +75,7 @@ const PANEL_ID = 'favorites-panel'
 const STORAGE_KEY = 'favorites.v1'
 const FOLDERS_KEY = 'folders.v1'
 const HOSTS_CACHE_KEY = 'hosts.v1'
-const TOKEN_CACHE_KEY = 'tokenStatsCache.v3'
+const TOKEN_CACHE_KEY = 'tokenStatsCache.v4'
 const PING_TIMEOUT_MS = 220
 const REOPEN_CONFIRM_MS = 450
 const REFRESH_MIN_INTERVAL_MS = 12_000
@@ -118,7 +118,7 @@ export default function activate(orca: OrcaWorkerApi) {
   let lastUpdatedAt = 0
   let inFlightRefresh: Promise<PanelStateSnapshot> | null = null
   let workingPluginKey: string | null = null
-  let tokenCache: StoredTokenCache = { version: 3, hostAgents: {} }
+  let tokenCache: StoredTokenCache = { version: 4, hostAgents: {} }
   let hostSearchFiles = new Map<string, Map<string, TranscriptFileRef[]>>()
   let hostStoreLoadedOk = new Set<string>()
   const lastCompleteStore = new Map<string, { result: HostStoreLoadResult; at: number }>()
@@ -234,7 +234,7 @@ export default function activate(orca: OrcaWorkerApi) {
                 if (!k.startsWith(prefix)) nextHostAgents[k] = v
               }
               Object.assign(nextHostAgents, res.hostAgents)
-              tokenCache = { version: 3, hostAgents: nextHostAgents }
+              tokenCache = { version: 4, hostAgents: nextHostAgents }
               delete tokenHostErrors[host.key]
               tokenStatsUpdatedAt = Date.now()
               await orca.storage.set(TOKEN_CACHE_KEY, tokenCache as any).catch((err) => {

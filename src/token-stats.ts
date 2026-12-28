@@ -71,7 +71,7 @@ export interface StoredHostAgentCache {
 }
 
 export interface StoredTokenCache {
-  version: 3
+  version: 4
   /** Keyed by `${hostKey}::${agent}` */
   hostAgents: Record<string, StoredHostAgentCache>
 }
@@ -234,11 +234,11 @@ export function numbersToTokenUsage(nums: StoredTokenNumbers): TokenUsage {
 export function parseStoredTokenCache(raw: unknown): StoredTokenCache {
   const hostAgents: Record<string, StoredHostAgentCache> = {}
   if (!raw || typeof raw !== 'object') {
-    return { version: 3, hostAgents }
+    return { version: 4, hostAgents }
   }
   const obj = raw as Record<string, unknown>
-  if (obj.version !== 3 || !obj.hostAgents || typeof obj.hostAgents !== 'object') {
-    return { version: 3, hostAgents }
+  if (obj.version !== 4 || !obj.hostAgents || typeof obj.hostAgents !== 'object') {
+    return { version: 4, hostAgents }
   }
   for (const [key, val] of Object.entries(obj.hostAgents as Record<string, unknown>)) {
     if (!key || !val || typeof val !== 'object') continue
@@ -266,7 +266,7 @@ export function parseStoredTokenCache(raw: unknown): StoredTokenCache {
       forwardedOnly: sanitizeIds(e.forwardedOnly),
     }
   }
-  return { version: 3, hostAgents }
+  return { version: 4, hostAgents }
 }
 
 /**
@@ -823,8 +823,10 @@ def dsh_workbuddy_channel(provider, route_model, model, credit):
 def credit_band(model, time_ms):
     if "deepseek" not in model.lower() or time_ms <= 0:
         return ""
-    hour = (time_ms // 3600000 + 8) % 24
-    return "peak" if 9 <= hour < 12 or 14 <= hour < 18 else "off"
+    days, hour = divmod(time_ms // 3600000 + 8, 24)
+    # Day 0 was a Thursday. Weekends are charged half price all day.
+    weekend = (days + 3) % 7 >= 5
+    return "peak" if not weekend and (9 <= hour < 12 or 14 <= hour < 18) else "off"
 
 def get_orca_dirs():
     dirs = []

@@ -734,10 +734,12 @@ describe('panel tabs and token stats view', () => {
     const workbuddyCredits = {
       all: {
         credits: 12.5,
-        per1000: { input: 8_000_000, cache: 190_000_000, output: 2_000_000, total: 200_000_000 },
+        regions: [
+          { id: 'cn', label: '国内版', credits: 10, per1000: { input: 8_000_000, cache: 190_000_000, output: 2_000_000, total: 200_000_000 }, rows: [] },
+          { id: 'global', label: '国际版', credits: 2.5, per1000: { input: 8_000_000, cache: 890_000_000, output: 2_000_000, total: 900_000_000 }, rows: [] },
+        ],
         freeUsage: creditUsage(30_000_000),
         unrecordedUsage: creditUsage(0),
-        rows: [],
       },
     }
     const { els } = await loadPanel([], {
@@ -760,8 +762,8 @@ describe('panel tabs and token stats view', () => {
     assert.deepEqual(groupModes(), [['flat', '不分组'], ['agent', '按智能体'], ['model', '按模型']])
 
     assert.match(listEl.innerHTML, /WorkBuddy 每 1000 积分/)
-    assert.match(listEl.innerHTML, /≈ 0\.2000 B/)
-    assert.match(listEl.innerHTML, /共 12\.50 积分/)
+    assert.match(listEl.innerHTML, /data-credit-region="cn"[\s\S]*?国内版<[\s\S]*?≈ 0\.2000 B[\s\S]*?data-credit-region="global"[\s\S]*?国际版<[\s\S]*?≈ 0\.9000 B/)
+    assert.match(listEl.innerHTML, /国内版 10\.00、国际版 2\.50 积分/)
     assert.match(listEl.innerHTML, /免费 0\.0300 B 不计入/)
 
     assert.doesNotMatch(listEl.innerHTML, /个会话无 token 记录/)

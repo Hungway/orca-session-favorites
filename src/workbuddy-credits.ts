@@ -10,7 +10,7 @@ export interface StoredCreditBucket {
   m: string
   /** Billing channel */
   ch: 'cn' | 'global' | 'codebuddy'
-  /** DeepSeek time band in Beijing time: peak = 9-12 and 14-18, off = the rest; '' for other models */
+  /** DeepSeek time band in Beijing time: peak = Mon-Fri 9-12 and 14-18, off = the rest; '' for other models */
   p: 'peak' | 'off' | ''
   /** paid: reported charge > 0; free: reported charge = 0; none: no charge was recorded */
   k: 'paid' | 'free' | 'none'
@@ -29,6 +29,9 @@ const CHANNEL_LABEL: Record<StoredCreditBucket['ch'], string> = {
   global: 'DSH 国际版',
   codebuddy: 'CodeBuddy',
 }
+/** Whose credits a channel spends; CodeBuddy is charged at the domestic price. */
+const CHANNEL_REGION: Record<StoredCreditBucket['ch'], 'cn' | 'global'> = { cn: 'cn', codebuddy: 'cn', global: 'global' }
+const REGION_LABEL = { cn: '国内版', global: '国际版' } as const
 const BAND_LABEL: Record<StoredCreditBucket['p'], string> = { peak: '全价时段', off: '闲时半价', '': '' }
 
 function count(raw: unknown): number {
@@ -74,7 +77,9 @@ export function tokensPerThousandCredits(
 }
 
 /**
- * Converts recorded WorkBuddy charges to "1000 credits ≈ X tokens".
+ * Converts recorded WorkBuddy charges to "1000 credits ≈ X tokens", apart for domestic and
+ * international credits: an international credit buys several times as much, so one ratio for both
+ * would only follow the mix.
  * Free requests and requests without a recorded charge never enter the ratio; both are listed separately.
  */
 export function summarizeWorkBuddyCredits(
@@ -83,9 +88,10 @@ export function summarizeWorkBuddyCredits(
 ): WorkBuddyCreditSummary | null {
   if (buckets.length === 0) return null
   const zero = () => ({ n: 0, c: 0, nci: 0, cw: 0, cr: 0, out: 0 })
+  type Sum = ReturnType<typeof zero>
   const byKind = { paid: zero(), free: zero(), none: zero() }
-  const paidRows = new Map<string, ReturnType<typeof zero>>()
-  const add = (acc: ReturnType<typeof zero>, b: StoredCreditBucket) => {
+  const paid = { cn: { sum: zero(), rows: new Map<string, Sum>() }, global: { sum: zero(), rows: new Map<string, Sum>() } }
+  const add = (acc: Sum, b: StoredCreditBucket) => {
     acc.n += b.n
     acc.c += b.c
     acc.nci += b.nci
@@ -96,27 +102,33 @@ export function summarizeWorkBuddyCredits(
   for (const b of buckets) {
     add(byKind[b.k], b)
     if (b.k !== 'paid') continue
+    const region = paid[CHANNEL_REGION[b.ch]]
+    add(region.sum, b)
     const label = [classifyModel(b.m).label, CHANNEL_LABEL[b.ch], BAND_LABEL[b.p]].filter(Boolean).join(' · ')
-    const acc = paidRows.get(label) ?? zero()
+    const acc = region.rows.get(label) ?? zero()
     add(acc, b)
-    paidRows.set(label, acc)
+    region.rows.set(label, acc)
   }
 
-  const paidUsage = toUsage(byKind.paid)
+  const rowOf = (label: string, acc: Sum) => {
+    const usage = toUsage(acc)
+    return { label, credits: acc.c, calls: acc.n, usage, per1000: tokensPerThousandCredits(usage, acc.c) }
+  }
   return {
     credits: byKind.paid.c,
     paidCalls: byKind.paid.n,
-    paidUsage,
-    per1000: tokensPerThousandCredits(paidUsage, byKind.paid.c),
     freeCalls: byKind.free.n,
     freeUsage: toUsage(byKind.free),
     unrecordedCalls: byKind.none.n,
     unrecordedUsage: toUsage(byKind.none),
-    rows: [...paidRows.entries()]
-      .map(([label, acc]) => {
-        const usage = toUsage(acc)
-        return { label, credits: acc.c, calls: acc.n, usage, per1000: tokensPerThousandCredits(usage, acc.c) }
-      })
-      .sort((a, b) => b.credits - a.credits || a.label.localeCompare(b.label)),
+    regions: (['cn', 'global'] as const)
+      .filter((id) => paid[id].sum.c > 0)
+      .map((id) => ({
+        id,
+        ...rowOf(REGION_LABEL[id], paid[id].sum),
+        rows: [...paid[id].rows.entries()]
+          .map(([label, acc]) => rowOf(label, acc))
+          .sort((a, b) => b.credits - a.credits || a.label.localeCompare(b.label)),
+      })),
   }
 }

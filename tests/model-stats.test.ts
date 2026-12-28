@@ -92,35 +92,44 @@ describe('WorkBuddy credit conversion', () => {
     m: 'deepseek-v4.1-flash', ch: 'cn', p: 'peak', k: 'paid', n: 1, c: 1, nci: 0, cw: 0, cr: 0, out: 0, ...over,
   })
 
-  it('divides charged tokens by charged credits; free and unrecorded usage never enters the ratio', () => {
+  it('divides charged tokens by charged credits per region; free and unrecorded usage never enters the ratio', () => {
     const s = summarizeWorkBuddyCredits(
       [
         bucket({ n: 10, c: 20, nci: 100_000, cw: 20_000, cr: 3_000_000, out: 40_000 }),
         bucket({ n: 5, c: 5, p: 'off', nci: 80_000, cr: 1_000_000, out: 10_000 }),
+        bucket({ ch: 'codebuddy', m: 'minimax-m4', p: '', n: 2, c: 15, cr: 1_000_000 }),
+        bucket({ ch: 'global', m: 'deepseek-v4.1-flash-sg', p: 'off', n: 4, c: 2, nci: 10_000, cr: 1_980_000, out: 10_000 }),
         bucket({ m: 'hy4flash-free', p: '', k: 'free', n: 7, c: 0, nci: 9_000_000, out: 1 }),
         bucket({ k: 'none', n: 3, c: 0, cr: 50_000_000 }),
       ],
       numbersToTokenUsage,
     )!
-    assert.equal(s.credits, 25)
-    assert.equal(s.paidCalls, 15)
-    // (100k + 20k + 80k) / 25 * 1000, 4M / 25 * 1000, 50k / 25 * 1000
-    assert.deepEqual(s.per1000, { input: 8_000_000, cache: 160_000_000, output: 2_000_000, total: 170_000_000 })
+    assert.equal(s.credits, 42)
+    assert.equal(s.paidCalls, 21)
+    // CodeBuddy spends domestic credits: (100k + 20k + 80k) / 40 * 1000, 5M / 40 * 1000, 50k / 40 * 1000
+    assert.deepEqual(
+      s.regions.map((r) => [r.id, r.label, r.credits, r.calls, r.per1000]),
+      [
+        ['cn', '国内版', 40, 17, { input: 5_000_000, cache: 125_000_000, output: 1_250_000, total: 131_250_000 }],
+        ['global', '国际版', 2, 4, { input: 5_000_000, cache: 990_000_000, output: 5_000_000, total: 1_000_000_000 }],
+      ],
+    )
     assert.equal(s.freeUsage.totalTokens, 9_000_001)
     assert.equal(s.freeCalls, 7)
     assert.equal(s.unrecordedUsage.totalTokens, 50_000_000)
     assert.deepEqual(
-      s.rows.map((r) => [r.label, r.credits, r.per1000?.total]),
-      [
+      s.regions.map((x) => x.rows.map((r) => [r.label, r.credits, r.per1000?.total])),
+      [[
         ['DeepSeek · DSH 国内版 · 全价时段', 20, 158_000_000],
+        ['MiniMax · CodeBuddy', 15, 66_666_667],
         ['DeepSeek · DSH 国内版 · 闲时半价', 5, 218_000_000],
-      ],
+      ], [['DeepSeek · DSH 国际版 · 闲时半价', 2, 1_000_000_000]]],
     )
   })
 
   it('has no ratio without any recorded charge and drops malformed buckets', () => {
     const s = summarizeWorkBuddyCredits([bucket({ k: 'none', c: 0, cr: 10 })], numbersToTokenUsage)!
-    assert.equal(s.per1000, null)
+    assert.deepEqual(s.regions, [])
     assert.equal(summarizeWorkBuddyCredits([], numbersToTokenUsage), null)
     assert.equal(tokensPerThousandCredits(numbersToTokenUsage({ nci: 1, cw: 0, cr: 0, out: 0 }), 0), null)
     assert.deepEqual(
@@ -204,6 +213,9 @@ describe('per-model scan', () => {
       dshMsg('d-free', '2026-12-24T15:01:00.000Z', 'workbuddy-smart', 'deepseek-v4.1-flash-auto', 'deepseek-v4.1-flash', { inputTokens: 50, outputTokens: 5, workbuddyCredits: 0 }),
       // Domestic full price, 10:00 Beijing time
       dshMsg('d-cn', '2026-12-25T02:00:00.000Z', 'workbuddy', 'deepseek-v4.1-flash', 'deepseek-v4.1-flash', { inputTokens: 300, outputTokens: 30, workbuddyCredits: 1.25 }),
+      // Weekends are half price all day: Sunday 10:00, and Monday 09:00 is full price again
+      dshMsg('d-sun', '2026-12-27T02:00:00.000Z', 'workbuddy', 'deepseek-v4.1-flash', 'deepseek-v4.1-flash', { inputTokens: 20, outputTokens: 2, workbuddyCredits: 0.25 }),
+      dshMsg('d-mon', '2026-12-28T01:00:00.000Z', 'workbuddy', 'deepseek-v4.1-flash', 'deepseek-v4.1-flash', { inputTokens: 10, outputTokens: 1, workbuddyCredits: 0.25 }),
       // Older record without a charge field, and one the upstream reported as null
       dshMsg('d-old', '2026-12-01T02:00:00.000Z', 'workbuddy', 'deepseek-v4.1-flash', null, { inputTokens: 1000, outputTokens: 1 }),
       dshMsg('d-null', '2026-12-25T02:00:00.000Z', 'workbuddy', 'deepseek-v4.1-flash', null, { inputTokens: 1000, outputTokens: 1, workbuddyCredits: null }),
@@ -248,7 +260,7 @@ describe('per-model scan', () => {
     })
     assert.equal(res.ok, true, res.error)
     // Stored form survives a storage round trip
-    const cache = parseStoredTokenCache(JSON.parse(JSON.stringify({ version: 3, hostAgents: res.hostAgents })))
+    const cache = parseStoredTokenCache(JSON.parse(JSON.stringify({ version: 4, hostAgents: res.hostAgents })))
     const snap = buildTokenStatsSnapshot([], cache, { scanning: false, updatedAt: 1 })
     const byLabel = (agent: string) => {
       const entry = snap.unlistedByHostAgent[`local::${agent}`]
@@ -263,19 +275,20 @@ describe('per-model scan', () => {
     // The matched Codex CLI turn (5100) is already in the Codex rows, so DSH only reports it as forwarded
     assert.equal(snap.forwardedByHostAgent['local::dsh'].totalTokens, 5100)
     assert.equal(snap.forwardedByHostAgent['local::codex'], undefined)
-    assert.deepEqual(byLabel('dsh'), { '未识别：default': 10, DeepSeek: 1010 + 55 + 330 + 1001 + 1001 + 44 })
+    assert.deepEqual(byLabel('dsh'), { '未识别：default': 10, DeepSeek: 1010 + 55 + 330 + 22 + 11 + 1001 + 1001 + 44 })
     assert.deepEqual(byLabel('codebuddy'), { DeepSeek: 520, Hy: 620, 'Claude Opus': 720 })
     assert.deepEqual(byLabel('antigravity'), { 'Gemini Neon': 33 })
     assert.deepEqual(snap.modelFamilies['claude:opus'].rawByHost.local.sort(), ['claude-opus-5-5', 'claude-opus-5-6'])
 
     const credits = snap.workbuddyCredits.local
     assert.deepEqual(snap.workbuddyCredits.all, credits)
-    assert.equal(credits.credits, 3.75)
+    assert.equal(credits.credits, 4.25)
     assert.deepEqual(
-      credits.rows.map((r) => [r.label, r.credits, r.usage.totalTokens]),
+      credits.regions.flatMap((x) => x.rows).map((r) => [r.label, r.credits, r.usage.totalTokens]),
       [
         ['DeepSeek · CodeBuddy · 全价时段', 2, 520],
-        ['DeepSeek · DSH 国内版 · 全价时段', 1.25, 330],
+        ['DeepSeek · DSH 国内版 · 全价时段', 1.5, 341],
+        ['DeepSeek · DSH 国内版 · 闲时半价', 0.25, 22],
         ['DeepSeek · DSH 国际版 · 闲时半价', 0.5, 1010],
       ],
     )
@@ -323,7 +336,7 @@ describe('per-model scan', () => {
     const totals = async (codexRoots: string[]) => {
       const res = await scan(codexRoots)
       assert.equal(res.ok, true, res.error)
-      const cache = parseStoredTokenCache(JSON.parse(JSON.stringify({ version: 3, hostAgents: res.hostAgents })))
+      const cache = parseStoredTokenCache(JSON.parse(JSON.stringify({ version: 4, hostAgents: res.hostAgents })))
       const snap = buildTokenStatsSnapshot([session, onlyForwarded], cache, { scanning: false, updatedAt: 1 })
       return {
         dsh: snap.bySessionId[session.favoriteId].usage?.totalTokens,
@@ -344,7 +357,7 @@ describe('per-model scan', () => {
 
   it('keeps rows equal to totals when a cached entry has no or partial model data', () => {
     const cache = parseStoredTokenCache({
-      version: 3,
+      version: 4,
       hostAgents: {
         'local::codex': {
           fp: 'x',
@@ -381,7 +394,7 @@ describe('per-model scan', () => {
     write('nameless', [rec('n1', null, 8)])
     const res = await scanHostTokenStats(HOST, [], new Map(), {}, { useDefaultRoots: false, scanRoots: { antigravity: [root] } })
     assert.equal(res.ok, true, res.error)
-    const snap = buildTokenStatsSnapshot([], { version: 3, hostAgents: res.hostAgents }, { scanning: false, updatedAt: 1 })
+    const snap = buildTokenStatsSnapshot([], { version: 4, hostAgents: res.hostAgents }, { scanning: false, updatedAt: 1 })
     const entry = snap.unlistedByHostAgent['local::antigravity']
     assert.deepEqual(entry.byModel, {
       'gemini:neon': [10_008, 0, 0, 0],
@@ -396,7 +409,7 @@ describe('per-model scan', () => {
       fp: 'x', bySession: {}, unlisted: { nci: total, cw: 0, cr: 0, out: 0, m }, unlistedFileCount: 1,
     })
     const cache = parseStoredTokenCache({
-      version: 3,
+      version: 4,
       hostAgents: {
         // Neon wins as a family although no single Neon name is the largest
         'local::antigravity': entry(

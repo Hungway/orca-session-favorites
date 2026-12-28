@@ -284,18 +284,23 @@ export interface WorkBuddyCreditRow {
   per1000: { input: number; cache: number; output: number; total: number } | null
 }
 
+export interface WorkBuddyCreditRegion extends WorkBuddyCreditRow {
+  id: 'cn' | 'global'
+  /** By model, channel and time band */
+  rows: WorkBuddyCreditRow[]
+}
+
 export interface WorkBuddyCreditSummary {
   /** Credits actually charged, as reported per request */
   credits: number
   paidCalls: number
-  paidUsage: TokenUsage
-  per1000: WorkBuddyCreditRow['per1000']
   freeCalls: number
   freeUsage: TokenUsage
   /** WorkBuddy requests whose transcript has no charge field */
   unrecordedCalls: number
   unrecordedUsage: TokenUsage
-  rows: WorkBuddyCreditRow[]
+  /** Domestic, then international; only those with a charge. Their prices are far apart, so there is no common ratio. */
+  regions: WorkBuddyCreditRegion[]
 }
 
 export interface AgentUnlistedStatsEntry {

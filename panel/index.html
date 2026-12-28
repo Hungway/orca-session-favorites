@@ -1155,6 +1155,26 @@
         background: var(--bg);
       }
 
+      .stats-credit-region {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+      }
+
+      .stats-credit-line {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 12px;
+        line-height: 1.4;
+      }
+
+      .stats-credit-total {
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
       .stats-credit-parts {
         display: flex;
         flex-wrap: wrap;
@@ -2964,9 +2984,9 @@
           )
         }
 
+        /** Domestic and international credits buy very different amounts, so each has its own line. */
         function renderCreditCard(summary) {
           if (!summary) return ''
-          const p = summary.per1000
           const exact = (r) =>
             '每 1000 积分 ≈ ' +
             formatExactTokens(r.total) +
@@ -2977,15 +2997,36 @@
             ' · 输出 ' +
             formatExactTokens(r.output) +
             '）'
-          const detail = (summary.rows || [])
-            .filter((r) => r.per1000)
-            .map((r) => r.label + '：' + r.credits.toFixed(2) + ' 积分，' + exact(r.per1000))
           const cell = (label, value) =>
             '<span class="stats-credit-item"><span>' +
             label +
             '</span><span class="stats-group-sub-val num">' +
             escapeHtml(formatBillionTokens(value)) +
             '</span></span>'
+          const regions = (summary.regions || []).filter((r) => r.per1000)
+          const lines = regions.map((r) => {
+            const p = r.per1000
+            const detail = (r.rows || [])
+              .filter((x) => x.per1000)
+              .map((x) => x.label + '：' + x.credits.toFixed(2) + ' 积分，' + exact(x.per1000))
+            return (
+              '<div class="stats-credit-region" data-credit-region="' +
+              escapeHtml(r.id) +
+              '">' +
+              '<div class="stats-credit-line"><span>' +
+              escapeHtml(r.label) +
+              '</span><span class="stats-credit-total num" title="' +
+              escapeHtml([exact(p), ...detail].join('\n')) +
+              '">≈ ' +
+              escapeHtml(formatBillionTokens(p.total)) +
+              '</span></div>' +
+              '<div class="stats-credit-parts">' +
+              cell('输入', p.input) +
+              cell('缓存', p.cache) +
+              cell('输出', p.output) +
+              '</div></div>'
+            )
+          })
           const excluded = []
           if (summary.freeUsage.totalTokens > 0) {
             excluded.push('免费 ' + formatBillionTokens(summary.freeUsage.totalTokens))
@@ -2993,25 +3034,16 @@
           if (summary.unrecordedUsage.totalTokens > 0) {
             excluded.push('未记录扣费 ' + formatBillionTokens(summary.unrecordedUsage.totalTokens))
           }
+          const charged = regions.map((r) => r.label + ' ' + r.credits.toFixed(2)).join('、')
           return (
             '<section class="stats-credit" aria-label="WorkBuddy 积分折算">' +
             '<div class="stats-group-top">' +
             '<span class="stats-group-name">WorkBuddy 每 1000 积分</span>' +
-            '<span class="stats-group-total num' +
-            (p ? '" title="' + escapeHtml([exact(p), ...detail].join('\n')) : ' muted') +
-            '">' +
-            (p ? '≈ ' + escapeHtml(formatBillionTokens(p.total)) : '无扣费记录') +
-            '</span>' +
+            (regions.length > 0 ? '' : '<span class="stats-group-total num muted">无扣费记录</span>') +
             '</div>' +
-            (p
-              ? '<div class="stats-credit-parts">' +
-                cell('输入', p.input) +
-                cell('缓存', p.cache) +
-                cell('输出', p.output) +
-                '</div>'
-              : '') +
+            lines.join('') +
             '<div class="stats-note">口径：只算有实扣记录的请求' +
-            (p ? '（共 ' + summary.credits.toFixed(2) + ' 积分）' : '') +
+            (charged ? '（' + escapeHtml(charged) + ' 积分）' : '') +
             (excluded.length > 0 ? '；' + escapeHtml(excluded.join('、')) + ' 不计入' : '') +
             '。</div>' +
             '</section>'
