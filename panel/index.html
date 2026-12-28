@@ -3034,7 +3034,7 @@
           if (summary.unrecordedUsage.totalTokens > 0) {
             excluded.push('未记录扣费 ' + formatBillionTokens(summary.unrecordedUsage.totalTokens))
           }
-          const charged = regions.map((r) => r.label + ' ' + r.credits.toFixed(2)).join('、')
+          const charged = regions.map((r) => r.label.replace('版', '') + ' ' + r.credits.toFixed(2)).join('、')
           return (
             '<section class="stats-credit" aria-label="WorkBuddy 积分折算">' +
             '<div class="stats-group-top">' +

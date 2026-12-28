@@ -763,7 +763,7 @@ describe('panel tabs and token stats view', () => {
 
     assert.match(listEl.innerHTML, /WorkBuddy 每 1000 积分/)
     assert.match(listEl.innerHTML, /data-credit-region="cn"[\s\S]*?国内版<[\s\S]*?≈ 0\.2000 B[\s\S]*?data-credit-region="global"[\s\S]*?国际版<[\s\S]*?≈ 0\.9000 B/)
-    assert.match(listEl.innerHTML, /国内版 10\.00、国际版 2\.50 积分/)
+    assert.match(listEl.innerHTML, /国内 10\.00、国际 2\.50 积分/)
     assert.match(listEl.innerHTML, /免费 0\.0300 B 不计入/)
 
     assert.doesNotMatch(listEl.innerHTML, /个会话无 token 记录/)
