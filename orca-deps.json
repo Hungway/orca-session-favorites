@@ -1,6 +1,6 @@
 {
   "plugin": "hungway.session-favorites",
-  "verifiedOrca": "1.4.322",
+  "verifiedOrca": "1.4.327",
   "features": {
     "window-hook": {
       "name": "窗口注入通道",
@@ -369,7 +369,7 @@
       "severity": "minor",
       "needles": ["ai-vault-session-row"],
       "files": [
-        "src/renderer/src/components/right-sidebar/ai-vault/session-list/AiVaultVirtualRow.tsx"
+        "src/renderer/src/components/right-sidebar/ai-vault/session-list/AiVaultSessionRow.tsx"
       ],
       "usedIn": ["src/history-jump.ts"],
       "note": "原生历史卡片行容器类名，用来找到恢复按钮；失效时只搜索，不自动打开"
@@ -700,7 +700,7 @@
       "severity": "minor",
       "needles": ["bot-look-around.json"],
       "files": [
-        "src/main/bots/bot-look-around-store.ts"
+        "src/main/bots/look-around/bot-look-around-store.ts"
       ],
       "usedIn": ["src/session-store.ts"],
       "note": "记录 Look around / Tidy-up 会话的 JSON 文件，另有提示词特征回退"
@@ -712,7 +712,7 @@
       "severity": "minor",
       "needles": ["Look around: find what is waiting on your owner"],
       "files": [
-        "src/main/bots/bot-look-around-prompt.ts"
+        "src/main/bots/look-around/bot-look-around-prompt.ts"
       ],
       "usedIn": ["src/session-store.ts"],
       "note": "Look around 后台会话的提示词回退识别特征"
@@ -724,7 +724,7 @@
       "severity": "minor",
       "needles": ["Tidy-up: tidy your memory"],
       "files": [
-        "src/main/bots/bot-memory-tidy-up.ts"
+        "src/main/bots/soul-memory/bot-memory-tidy-up.ts"
       ],
       "usedIn": ["src/session-store.ts"],
       "note": "Tidy-up 后台会话的提示词回退识别特征"
@@ -736,7 +736,6 @@
       "severity": "core",
       "needles": ["bot_groups"],
       "files": [
-        "src/main/bots/bot-group-store-tables.ts",
         "src/main/runtime/orchestration/db/bot-groups/bot-group-records-db.ts"
       ],
       "usedIn": ["src/session-store.ts"],
@@ -749,8 +748,7 @@
       "severity": "core",
       "needles": ["bot-group-member-"],
       "files": [
-        "src/shared/bots/bot-group.ts",
-        "src/main/bots/bot-group-membership.ts"
+        "src/shared/bots/groups/bot-group.ts"
       ],
       "usedIn": ["src/session-store.ts", "src/model.ts"],
       "note": "群聊成员会话 ID 前缀"
@@ -762,8 +760,8 @@
       "severity": "minor",
       "needles": ["bot-group-thread-"],
       "files": [
-        "src/shared/bots/bot-group.ts",
-        "src/main/bots/bot-group-membership.ts"
+        "src/shared/bots/groups/bot-group.ts",
+        "src/main/bots/groups/bot-group-membership.ts"
       ],
       "usedIn": ["src/session-store.ts", "src/model.ts"],
       "note": "群聊标签成员会话 ID 前缀，仅影响群聊标签分支"
@@ -775,7 +773,7 @@
       "severity": "minor",
       "needles": ["formerSessionIds"],
       "files": [
-        "src/shared/bots/bot-group-record-schema.ts"
+        "src/shared/bots/groups/bot-group-record-schema.ts"
       ],
       "usedIn": ["src/session-store.ts"],
       "note": "群聊历史成员会话列表字段，仅影响已关闭群聊标签归并"
