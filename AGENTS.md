@@ -9,3 +9,4 @@ Bot 名和群聊标签可点，点后在「历史会话」里列出它的全部�
 WorkBuddy 积分折算只用 DSH、CodeBuddy 记录里的逐次实扣积分，扣费为 0 的免费用量和没有扣费记录的用量都不进折算，另行列出；不得用定价表倒推。国内版、国际版各显示一行，不给合并数（主人 2026-12-28 定）；国内版按全部模型算，包含 MiniMax 和 CodeBuddy，不单取 DeepSeek。积分插件左下角的总量用同样的两个折算率。
 - 只读打开 Orca 的数据库一律走脚本里的 `ro_connect`：Orca 会把 `profile-state.db` 整个关掉，这时没有 -wal/-shm，普通 `mode=ro` 会报 unable to open database file，曾让全部 Bot 聊天时有时无、总计跟着跳。读取失败要写进 `problems`，不许静默跳过。
 - 涉及 Orca 页面选择器、数据库表列、窗口路径或 CLI 命令的改动，须同步更新 `orca-deps.json` 并跑通 `tests/health.test.ts`；Orca 更新后排查流程见 `README.md`「Orca 更新后失效怎么修」。
+- 会话标签页的右键菜单里有「加入收藏 / 取消收藏」，放在「标签颜色」上面（主人 2026-12-31 定）；Bot 主聊天、群聊和终端里的智能体也要有，普通终端、网页和文件标签不加。脚本在 `src/tab-menu.ts`，样式照搬相邻的原生菜单项，不自己写颜色。

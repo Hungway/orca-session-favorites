@@ -334,3 +334,11 @@ export interface TokenStatsSnapshot {
   hostErrors?: Record<string, string>
   updatedAt: number
 }
+
+/** A terminal tab and the conversation the agent in it last reported. */
+export interface TerminalTabRef {
+  hostKey: string
+  tabId: string
+  sessionId: string
+  updatedAt: number
+}

@@ -55,6 +55,7 @@ import {
   searchSessionsOnHost,
 } from './orca-cli.ts'
 import { toPanelSession } from './panel-session.ts'
+import { resolveTabIndex, type TabTarget } from './tab-menu.ts'
 import type {
   FavoriteFolder,
   FavoriteItem,
@@ -65,6 +66,7 @@ import type {
   PanelStateSnapshot,
   SearchSessionsResponse,
   SessionPreviewResult,
+  TerminalTabRef,
   SessionRecord,
   TokenStatsSnapshot,
   TranscriptMessage,
@@ -106,6 +108,7 @@ export default function activate(orca: OrcaWorkerApi) {
   let favorites: FavoriteItem[] = []
   let folders: FavoriteFolder[] = []
   let liveSessions: SessionRecord[] = []
+  let terminalTabs: TerminalTabRef[] = []
   let historySessions: SessionRecord[] = []
   let nativeIdToParent = new Map<string, SessionRecord>()
   let excludedSessionIds = new Set<string>()
@@ -314,11 +317,32 @@ export default function activate(orca: OrcaWorkerApi) {
       ? new NativeStarBridge({
           install: (expression) => runInOrcaMain([expression]),
           onToggle: toggleFromNativeCard,
+          onFavoriteTab: favoriteFromTab,
           onHealth: (ev) => health.recordStarRuntimeHealth(ev),
+          onTabMenuHealth: (ok) => health.recordTabMenuRuntimeHealth(ok),
           log: (msg) => orca.log(msg),
         })
       : null
   let nativeStarsReady: Promise<boolean> | null = null
+
+  function currentStarIndex() {
+    return buildStarIndex({ history: historySessions, live: liveSessions, favorites, nativeIdToParent, terminalTabs })
+  }
+
+  /** The tab was opened after the last refresh, so look again before giving up. */
+  async function favoriteFromTab(target: TabTarget) {
+    if (inFlightRefresh) await inFlightRefresh
+    let i = resolveTabIndex(currentStarIndex(), target)
+    if (i < 0) {
+      await refreshAll('tab-menu')
+      i = resolveTabIndex(currentStarIndex(), target)
+    }
+    if (i >= 0) return toggleFromNativeCard(currentStarIndex().ids[i], true)
+    orca.log(`tab menu: no session for this ${target.kind} tab`)
+    await orca.host
+      .call('notifications.show', { title: '会话收藏', body: '没收藏成功：还没有这个会话的记录，聊过一轮后再试。' })
+      .catch(() => {})
+  }
 
   function pushNativeStars(force = false) {
     if (!nativeStars || hosts.length === 0) return
@@ -331,13 +355,7 @@ export default function activate(orca: OrcaWorkerApi) {
       nativeStarsReady ??= nativeStars.start()
       return nativeStarsReady.then((ok) => {
         if (!ok || health.isNativeStarsDisabled()) return
-        const payload = buildStarIndex({
-          history: historySessions,
-          live: liveSessions,
-          favorites,
-          nativeIdToParent,
-        })
-        return nativeStars.push(payload, force)
+        return nativeStars.push(currentStarIndex(), force)
       })
     })
   }
@@ -528,6 +546,7 @@ export default function activate(orca: OrcaWorkerApi) {
               : h.installedAgents ?? [],
         }))
 
+        terminalTabs = perHostLive.flatMap((r) => r.terminalTabs)
         const allStoreSessions = perHostStore.flatMap((r) => r.sessions)
         const allLive = perHostLive.flatMap((r) => r.sessions).filter(
           (s) =>

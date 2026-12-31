@@ -1,6 +1,6 @@
 {
   "plugin": "hungway.session-favorites",
-  "verifiedOrca": "1.4.327",
+  "verifiedOrca": "1.4.328",
   "features": {
     "window-hook": {
       "name": "窗口注入通道",
@@ -9,6 +9,10 @@
     "native-stars": {
       "name": "历史卡片星标",
       "ifBroken": "历史卡片上的星标会暂停显示，收藏夹和已有收藏不受影响。"
+    },
+    "tab-menu": {
+      "name": "标签页右键「加入收藏」",
+      "ifBroken": "标签页右键菜单里不再出现「加入收藏」，历史卡片星标、收藏夹和已有收藏不受影响。"
     },
     "history-jump": {
       "name": "点击跳转原生历史",
@@ -149,6 +153,142 @@
       "files": ["src/renderer/src/assets/main.css"],
       "usedIn": ["src/native-stars.ts"],
       "note": "深色主题根类名，仅影响深色下已收藏星标颜色"
+    },
+    {
+      "id": "tab-menu-color-track",
+      "feature": "tab-menu",
+      "kind": "dom",
+      "severity": "core",
+      "needles": [
+        "data-tab-color-track"
+      ],
+      "files": [
+        "src/renderer/src/components/tab-bar/terminal-tabs/TabColorPickerRow.tsx"
+      ],
+      "usedIn": [
+        "src/tab-menu.ts"
+      ],
+      "note": "标签颜色圆点条，「加入收藏」插在它所在那一行的前面，也靠它认出这是标签页菜单"
+    },
+    {
+      "id": "tab-menu-content-slot",
+      "feature": "tab-menu",
+      "kind": "dom",
+      "severity": "core",
+      "needles": [
+        "data-slot=\"context-menu-content\""
+      ],
+      "appNeedles": [
+        "\"data-slot\":`context-menu-content`",
+        "\"data-slot\":\"context-menu-content\"",
+        "\"data-slot\":'context-menu-content'"
+      ],
+      "files": [
+        "src/renderer/src/components/ui/context-menu.tsx"
+      ],
+      "usedIn": [
+        "src/tab-menu.ts"
+      ],
+      "note": "右键菜单容器"
+    },
+    {
+      "id": "tab-menu-item-prop",
+      "feature": "tab-menu",
+      "kind": "react",
+      "severity": "core",
+      "needles": [
+        "unifiedTabId"
+      ],
+      "files": [
+        "src/renderer/src/components/tab-bar/model/TabBarItemRow.tsx"
+      ],
+      "usedIn": [
+        "src/tab-menu.ts"
+      ],
+      "note": "标签行组件的 props.item（type、id、unifiedTabId、data.entityId），用来认出右击的是哪个会话"
+    },
+    {
+      "id": "tab-menu-entity-id",
+      "feature": "tab-menu",
+      "kind": "react",
+      "severity": "core",
+      "needles": [
+        "entityId"
+      ],
+      "files": [
+        "src/renderer/src/components/tab-bar/model/TabBarItemRow.tsx"
+      ],
+      "usedIn": [
+        "src/tab-menu.ts"
+      ],
+      "note": "聊天标签的会话 ID、群聊标签的房间 ID"
+    },
+    {
+      "id": "tab-menu-chat-type",
+      "feature": "tab-menu",
+      "kind": "react",
+      "severity": "core",
+      "needles": [
+        "agent-session"
+      ],
+      "files": [
+        "src/renderer/src/components/tab-bar/model/TabBarItemRow.tsx"
+      ],
+      "usedIn": [
+        "src/tab-menu.ts"
+      ],
+      "note": "聊天标签的 item.type，另有 room（群聊）和 terminal（终端）"
+    },
+    {
+      "id": "tab-menu-close-event",
+      "feature": "tab-menu",
+      "kind": "dom",
+      "severity": "core",
+      "needles": [
+        "orca-close-all-context-menus"
+      ],
+      "files": [
+        "src/renderer/src/lib/overlay-interaction/close-all-context-menus.ts"
+      ],
+      "usedIn": [
+        "src/tab-menu.ts"
+      ],
+      "note": "点完「加入收藏」后用它关闭菜单"
+    },
+    {
+      "id": "tab-menu-item-role",
+      "feature": "tab-menu",
+      "kind": "dom",
+      "severity": "core",
+      "needles": [
+        "role=\"menuitem\""
+      ],
+      "appNeedles": [
+        "role:`menuitem`",
+        "role:\"menuitem\"",
+        "role:'menuitem'"
+      ],
+      "files": [],
+      "usedIn": [
+        "src/tab-menu.ts"
+      ],
+      "note": "菜单项的 role，来自依赖库，只能在安装包里查；插入的一行照搬相邻原生菜单项的样式"
+    },
+    {
+      "id": "tab-menu-pane-key",
+      "feature": "tab-menu",
+      "kind": "cli",
+      "severity": "minor",
+      "needles": [
+        "paneKey"
+      ],
+      "files": [
+        "src/shared/workspace-layout/stable-pane-id.ts"
+      ],
+      "usedIn": [
+        "src/orca-cli.ts"
+      ],
+      "note": "agent list 返回的 paneKey（标签 ID:分屏 ID），只影响终端标签里的智能体会话"
     },
     {
       "id": "jump-activity-item-attr",
@@ -748,7 +888,7 @@
       "severity": "core",
       "needles": ["bot-group-member-"],
       "files": [
-        "src/shared/bots/groups/bot-group.ts"
+        "src/shared/bots/groups/bot-group-member-session.ts"
       ],
       "usedIn": ["src/session-store.ts", "src/model.ts"],
       "note": "群聊成员会话 ID 前缀"

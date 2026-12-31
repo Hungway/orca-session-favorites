@@ -13,6 +13,7 @@ import {
   type RawCliTerminal,
 } from './model.ts'
 import type {
+  TerminalTabRef,
   HostInfo,
   InstalledAgentInfo,
   SessionRecord,
@@ -155,7 +156,7 @@ export async function fetchLiveSessionsForHost(
   workspaces: WorkspaceSnapshot[],
   excludedSessionIds?: ReadonlySet<string>,
   excludedWorkspaceIds?: ReadonlySet<string>,
-): Promise<{ sessions: SessionRecord[]; online: boolean }> {
+): Promise<{ sessions: SessionRecord[]; online: boolean; terminalTabs: TerminalTabRef[] }> {
   const agentArgs = ['agent', 'list', '--json']
   const termArgs = ['terminal', 'list', '--json']
   if (host.envSelector) {
@@ -169,11 +170,18 @@ export async function fetchLiveSessionsForHost(
   ])
 
   if (!agentRes.ok) {
-    return { sessions: [], online: host.kind === 'local' }
+    return { sessions: [], online: host.kind === 'local', terminalTabs: [] }
   }
 
   const terminals = Array.isArray(termRes.result?.terminals) ? termRes.result.terminals : []
   const agents = Array.isArray(agentRes.result?.agents) ? agentRes.result.agents : []
+
+  // A terminal agent's pane key is `<tab id>:<pane id>`; a chat's has no colon.
+  const terminalTabs = agents.flatMap((a): TerminalTabRef[] => {
+    const [tabId, pane] = (a.paneKey ?? '').split(':')
+    if (!tabId || !pane || !a.orcaSessionId) return []
+    return [{ hostKey: host.key, tabId, sessionId: a.orcaSessionId, updatedAt: a.updatedAt ?? 0 }]
+  })
 
   const sessions: SessionRecord[] = []
   for (const item of agents) {
@@ -243,7 +251,7 @@ export async function fetchLiveSessionsForHost(
     })
   }
 
-  return { sessions, online: true }
+  return { sessions, online: true, terminalTabs }
 }
 
 interface RawSearchHit {

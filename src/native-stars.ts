@@ -16,10 +16,21 @@ import { createServer, type Server, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
-import { normalizeHostKeyFromWorkspaceHostId } from './model.ts'
-import type { FavoriteItem, SessionRecord } from './types.ts'
+import { isGroupHistorySession, normalizeHostKeyFromWorkspaceHostId } from './model.ts'
+import {
+  CLOSE_MENUS_EVENT,
+  installTabMenu,
+  MENU_CONTENT_SELECTOR,
+  resolveTabIndex,
+  TAB_COLOR_SELECTOR,
+  TAB_ITEM_CLASS,
+  tabTargetOf,
+  type TabKind,
+  type TabTarget,
+} from './tab-menu.ts'
+import type { FavoriteItem, SessionRecord, TerminalTabRef } from './types.ts'
 
-export const STAR_VERSION = 3
+export const STAR_VERSION = 4
 export const STAR_CLASS = 'orca-fav-native-star'
 export const META_SELECTOR = '[data-testid="ai-vault-session-metadata"]'
 export const STAR_UNREADABLE_MIN_SCANS = 3
@@ -31,6 +42,17 @@ export interface StarPayload {
   keys: Record<string, number>
   ids: string[]
   fav: number[]
+  /** Terminal tab id -> index of the conversation its agent is in */
+  tabs?: Record<string, number>
+}
+
+const TAB_KINDS = new Set(['chat', 'room', 'terminal'])
+
+/** The id a group chat's tab carries: the thread's, or the group's for its main room. */
+function groupRoomId(sessionId: string): string | null {
+  if (!isGroupHistorySession(sessionId)) return null
+  const [, group, thread] = sessionId.split(':')
+  return decodeURIComponent(thread || group || '')
 }
 
 export function hostKeyFromExecutionHostId(executionHostId: string | null | undefined): string {
@@ -47,6 +69,7 @@ export function buildStarIndex(input: {
   live: SessionRecord[]
   favorites: FavoriteItem[]
   nativeIdToParent?: Map<string, SessionRecord>
+  terminalTabs?: TerminalTabRef[]
 }): StarPayload {
   const ids: string[] = []
   const idxOf = new Map<string, number>()
@@ -74,6 +97,7 @@ export function buildStarIndex(input: {
     add(s.hostKey, s.orcaSessionId, i)
     add(s.hostKey, s.resumableSessionId, i)
     for (const c of s.chainIds ?? []) add(s.hostKey, c, i)
+    add(s.hostKey, groupRoomId(s.sessionId), i)
   }
   for (const [k, parent] of input.nativeIdToParent ?? []) {
     const prefix = `${parent.hostKey}::`
@@ -88,7 +112,13 @@ export function buildStarIndex(input: {
   }
   const favSet = new Set(input.favorites.map((f) => f.id))
   const fav = ids.flatMap((id, i) => (favSet.has(id) ? [i] : []))
-  return { v: STAR_VERSION, keys, ids, fav }
+  const tabs: Record<string, number> = Object.create(null)
+  // Oldest first: with several agents in one tab, the one that reported last wins.
+  for (const t of [...(input.terminalTabs ?? [])].sort((a, b) => a.updatedAt - b.updatedAt)) {
+    const i = keys[`${t.hostKey}|${t.sessionId}`]
+    if (i >= 0) tabs[t.tabId] = i
+  }
+  return { v: STAR_VERSION, keys, ids, fav, tabs }
 }
 
 /**
@@ -150,10 +180,13 @@ export function cardSessionOf(
 
 /** Runs inside Orca's window, so it must not reference anything outside itself. */
 function installStars(
-  cfg: { version: number; marker: string; cls: string; meta: string; minScans: number; minMs: number },
+  cfg: { version: number; marker: string; cls: string; meta: string; minScans: number; minMs: number; menu: any },
   resolve: typeof resolveCardIndex,
   sessionOf: typeof cardSessionOf,
   hostKeyOf: (id: string) => string,
+  tabMenuOf: typeof installTabMenu,
+  tabTarget: typeof tabTargetOf,
+  tabIndex: typeof resolveTabIndex,
 ): string {
   const w = window as any
   const old = w.__orcaFavStars
@@ -237,7 +270,9 @@ function installStars(
     e.preventDefault()
     e.stopPropagation()
     const btn = e.currentTarget
-    const i = Number(btn.getAttribute('data-idx'))
+    toggle(Number(btn.getAttribute('data-idx')))
+  }
+  const toggle = (i: number) => {
     if (!payload || !(i >= 0) || i >= payload.ids.length) return
     const want = !isFav(i)
     const prev = pending.get(i)
@@ -248,7 +283,9 @@ function installStars(
       schedule()
     }, 5000)
     pending.set(i, { want, timer })
-    paint(btn, want)
+    for (const b of [...document.querySelectorAll('.' + cfg.cls)] as any[]) {
+      if (b.getAttribute('data-idx') === String(i)) paint(b, want)
+    }
     emit({ op: 'toggle', id: payload.ids[i], want })
     schedule()
   }
@@ -257,6 +294,13 @@ function installStars(
       e.stopPropagation()
     }
   }
+
+  const tabMenu = tabMenuOf({ ...cfg.menu, star: PATH }, tabTarget, tabIndex, {
+    payload: () => payload,
+    isFav: (i) => isFav(i),
+    toggle: (i) => toggle(i),
+    emit,
+  })
 
   const makeStar = () => {
     const btn = document.createElement('button') as any
@@ -387,6 +431,12 @@ function installStars(
   try {
     if (typeof MutationObserver === 'function' && document.body) {
       observer = new MutationObserver((records: any[]) => {
+        // Before the next paint, so an opening menu never grows in front of the user.
+        try {
+          for (const r of records) for (const n of r.addedNodes || []) tabMenu.place(n)
+        } catch (_) {
+          // never disturb Orca's page
+        }
         if (!onlyOurs(records)) schedule()
       })
       observer.observe(document.body, { childList: true, subtree: true })
@@ -406,6 +456,11 @@ function installStars(
       for (const [, p] of pending) clearTimeout(p.timer)
       pending.clear()
       scan()
+      try {
+        tabMenu.place(document)
+      } catch (_) {
+        // never disturb Orca's page
+      }
       return true
     },
     scan,
@@ -422,6 +477,7 @@ function installStars(
       for (const s of [...document.querySelectorAll('.' + cfg.cls)] as any[]) s.remove()
       for (const m of [...document.querySelectorAll('[' + HOST_ATTR + ']')] as any[]) m.removeAttribute(HOST_ATTR)
       document.getElementById(STYLE_ID)?.remove()
+      tabMenu.remove()
       if (w.__orcaFavStars && w.__orcaFavStars.marker === cfg.marker) delete w.__orcaFavStars
       return true
     },
@@ -444,9 +500,15 @@ export function buildRendererInstallScript(marker: string): string {
     meta: META_SELECTOR,
     minScans: STAR_UNREADABLE_MIN_SCANS,
     minMs: STAR_UNREADABLE_MIN_MS,
+    menu: {
+      cls: TAB_ITEM_CLASS,
+      track: TAB_COLOR_SELECTOR,
+      content: MENU_CONTENT_SELECTOR,
+      closeEvent: CLOSE_MENUS_EVENT,
+    },
   }
   // Helpers travel as source text (no eval in the page, which its CSP may forbid).
-  return `(${installStars.toString()})(${JSON.stringify(cfg)}, ${resolveCardIndex.toString()}, ${cardSessionOf.toString()}, ${hostKeyInWindow.toString()})`
+  return `(${installStars.toString()})(${JSON.stringify(cfg)}, ${resolveCardIndex.toString()}, ${cardSessionOf.toString()}, ${hostKeyInWindow.toString()}, ${installTabMenu.toString()}, ${tabTargetOf.toString()}, ${resolveTabIndex.toString()})`
 }
 
 export function buildApplyScript(marker: string, payload: StarPayload | null): string {
@@ -492,6 +554,15 @@ export function buildMainInstallExpression(opts: { sockPath: string; marker: str
           matched: typeof body.matched === 'number' ? body.matched : 0,
           reason: typeof body.reason === 'string' ? body.reason.slice(0, 64) : '',
         }) + '\\n')
+        return
+      }
+      if (body.op === 'tab-health') {
+        S.conn.write(JSON.stringify({ type: 'tab-health', ok: body.ok === true }) + '\\n')
+        return
+      }
+      if (body.op === 'toggle-tab') {
+        if (typeof body.kind !== 'string' || typeof body.id !== 'string' || body.kind.length > 16 || body.id.length > 256) return
+        S.conn.write(JSON.stringify({ type: 'toggle-tab', kind: body.kind, id: body.id }) + '\\n')
         return
       }
       if (body.op !== 'toggle' || typeof body.id !== 'string' || body.id.length > 2048) return
@@ -548,7 +619,10 @@ export interface NativeStarHealthReport {
 export interface NativeStarDeps {
   install: (expression: string) => Promise<unknown>
   onToggle: (id: string, want: boolean) => Promise<void>
+  /** 「加入收藏」 on a tab the last index did not cover */
+  onFavoriteTab?: (target: TabTarget) => Promise<void>
   onHealth?: (event: NativeStarHealthReport) => void
+  onTabMenuHealth?: (ok: boolean) => void
   log: (msg: string) => void
   retryMs?: number
   sockDir?: string
@@ -640,6 +714,17 @@ export class NativeStarBridge {
         extracted: typeof msg.extracted === 'number' ? msg.extracted : 0,
         matched: typeof msg.matched === 'number' ? msg.matched : 0,
         reason: typeof msg.reason === 'string' ? msg.reason : undefined,
+      })
+      return
+    }
+    if (msg?.type === 'tab-health') {
+      this.deps.onTabMenuHealth?.(msg.ok === true)
+      return
+    }
+    if (msg?.type === 'toggle-tab') {
+      if (!TAB_KINDS.has(msg.kind) || typeof msg.id !== 'string' || !msg.id) return
+      void this.deps.onFavoriteTab?.({ kind: msg.kind as TabKind, id: msg.id }).catch((err) => {
+        this.deps.log(`tab menu: favorite failed ${err?.message ?? err}`)
       })
       return
     }

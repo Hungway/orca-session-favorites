@@ -103,8 +103,9 @@ const ASAR_CHUNK_BYTES = 2 * 1024 * 1024
 const MAX_REPORTED_KEYS = 50
 
 const FEATURE_SHORT_LABELS: Record<string, string> = {
-  'window-hook': '星标与自动跳转',
+  'window-hook': '星标、标签页右键收藏与自动跳转',
   'native-stars': '星标',
+  'tab-menu': '标签页右键收藏',
   'history-jump': '自动跳转',
   'session-store': '部分会话读取',
   'group-history': '群聊记录',
@@ -113,8 +114,9 @@ const FEATURE_SHORT_LABELS: Record<string, string> = {
 }
 
 const SINGLE_FEATURE_NOTICES: Record<string, string> = {
-  'window-hook': '星标与自动跳转暂时不可用：Orca 更新后窗口结构有变化。其他功能不受影响。',
+  'window-hook': '星标、标签页右键收藏与自动跳转暂时不可用：Orca 更新后窗口结构有变化。其他功能不受影响。',
   'native-stars': '星标暂时不可用：Orca 更新后历史卡片有变化。其他功能不受影响。',
+  'tab-menu': '标签页右键的「加入收藏」暂时不可用：Orca 更新后标签页菜单有变化。其他功能不受影响。',
   'history-jump': '自动跳转暂时不可用：Orca 更新后历史页面控件有变化，点击仍会复制标题。',
   'session-store': '部分会话记录暂时无法读取：Orca 更新后数据结构有变化。其他功能不受影响。',
   'group-history': '群聊记录暂时不可用：Orca 更新后群聊表结构有变化。其他功能不受影响。',
@@ -955,7 +957,7 @@ export function formatPanelHealthNotice(
   }
   const labels: string[] = []
   const effectiveIds = ids.includes('window-hook')
-    ? ids.filter((id) => id !== 'native-stars' && id !== 'history-jump')
+    ? ids.filter((id) => id !== 'native-stars' && id !== 'tab-menu' && id !== 'history-jump')
     : ids
   for (const id of effectiveIds) {
     const label = FEATURE_SHORT_LABELS[id] ?? id
@@ -1180,10 +1182,10 @@ export class PluginHealthManager {
    * Runtime failures report and show the notice, but leave the channel open so recovery can arrive.
    */
   isNativeStarsDisabled(): boolean {
-    return (
-      hasCoreMissingDep(this.staticBroken['window-hook'], this.depById) ||
-      hasCoreMissingDep(this.staticBroken['native-stars'], this.depById)
-    )
+    const lost = (id: string) => hasCoreMissingDep(this.staticBroken[id], this.depById)
+    // The window script also draws the tab menu's row, so it only stops when neither can work.
+    const tabMenu = Boolean(this.manifest.features['tab-menu']) && !lost('tab-menu')
+    return lost('window-hook') || (lost('native-stars') && !tabMenu)
   }
 
   isHistoryJumpStaticallyDisabled(): boolean {
@@ -1209,6 +1211,18 @@ export class PluginHealthManager {
       ['star-react-fiber-key'],
       `native-stars runtime unreadable (${event.cards} cards)`,
     )
+  }
+
+  /** Whether an open tab menu could be traced back to its tab. */
+  recordTabMenuRuntimeHealth(ok: boolean): void {
+    if (!ok) {
+      this.setRuntimeIssue('tab-menu', ['tab-menu-item-prop', 'star-react-fiber-key'], 'tab menu unreadable')
+      return
+    }
+    if (!this.runtimeBroken['tab-menu']) return
+    delete this.runtimeBroken['tab-menu']
+    this.log('health: tab-menu recovered at runtime')
+    this.onChange?.()
   }
 
   recordJumpRuntimeResult(res: { ok: boolean; reason?: string }): void {
